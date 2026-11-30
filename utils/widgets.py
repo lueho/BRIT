@@ -17,8 +17,9 @@ def _filter_valid_selected_values(widget, values):
         return []
     value_field = widget.value_field or "id"
     model = queryset.model
-    if value_field == "pk" or widget._value_field_needs_pk_fallback(
-        model, value_field, values
+    pk_fallback = getattr(widget, "_value_field_needs_pk_fallback", None)
+    if value_field == "pk" or (
+        pk_fallback is not None and pk_fallback(model, value_field, values)
     ):
         field = model._meta.pk
     else:

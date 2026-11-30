@@ -321,6 +321,11 @@ class SampleFilterTestCase(TestCase):
     def test_sample_list_with_non_numeric_raw_parameter_returns_200_with_form_error(
         self,
     ):
+        Sample.objects.create(
+            name="Published sample",
+            material=self.substrate_material,
+            publication_status="published",
+        )
         response = self.client.get(
             reverse("sample-list"),
             {
