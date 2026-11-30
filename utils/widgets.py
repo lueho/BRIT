@@ -1,3 +1,6 @@
+from functools import wraps
+
+from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.forms.widgets import (
     ClearableFileInput,
     HiddenInput,
@@ -6,6 +9,73 @@ from django.forms.widgets import (
 )
 from django_filters.widgets import SuffixedMultiWidget
 from django_tomselect.widgets import TomSelectModelMultipleWidget, TomSelectModelWidget
+
+
+def _filter_valid_selected_values(widget, values):
+    queryset = widget.get_queryset()
+    if queryset is None:
+        return []
+    value_field = widget.value_field or "id"
+    model = queryset.model
+    pk_fallback = getattr(widget, "_value_field_needs_pk_fallback", None)
+    if value_field == "pk" or (
+        pk_fallback is not None and pk_fallback(model, value_field, values)
+    ):
+        field = model._meta.pk
+    else:
+        try:
+            field = model._meta.get_field(value_field)
+        except FieldDoesNotExist:
+            return []
+
+    valid = []
+    for item in values:
+        if isinstance(item, model):
+            valid.append(item)
+            continue
+        try:
+            field.get_prep_value(field.to_python(item))
+        except (ValueError, TypeError, ValidationError):
+            continue
+        valid.append(item)
+    return valid
+
+
+def patch_tomselect_selected_options():
+    """Guard ``TomSelectModelWidget._get_selected_options`` against malformed values.
+
+    ``django-tomselect`` queries ``queryset.filter(**{f"{value_field}__in": ...})``
+    with raw bound form values while rendering, so a malformed query parameter
+    (for example ``?raw_parameter=69OtX``) raises ``ValueError`` (or
+    ``ValidationError`` on UUID fields) instead of letting the form render its
+    validation error.
+    """
+    if getattr(
+        TomSelectModelWidget._get_selected_options,
+        "_brit_safe_selected_options",
+        False,
+    ):
+        return
+
+    original = TomSelectModelWidget._get_selected_options
+
+    @wraps(original)
+    def safe_get_selected_options(self, value, autocomplete_view):
+        try:
+            return original(self, value, autocomplete_view)
+        except (ValueError, TypeError, ValidationError):
+            if not isinstance(value, (list, tuple)):
+                return []
+            valid_values = _filter_valid_selected_values(self, value)
+            if not valid_values:
+                return []
+            try:
+                return original(self, valid_values, autocomplete_view)
+            except (ValueError, TypeError, ValidationError):
+                return []
+
+    safe_get_selected_options._brit_safe_selected_options = True
+    TomSelectModelWidget._get_selected_options = safe_get_selected_options
 
 
 class CreateEnabledTomSelectModelWidget(TomSelectModelWidget):
