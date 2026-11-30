@@ -26,7 +26,7 @@ from utils.object_management.models import (
     get_default_owner,
 )
 from utils.object_management.permissions import filter_queryset_for_user
-from utils.object_management.policy import publication_states_queryset, scope_queryset
+from utils.object_management.policy import is_active_actor
 from utils.object_management.services import perform_transition
 from utils.properties.models import PropertyValue
 
@@ -709,25 +709,31 @@ class Collection(NamedUserCreatedObject):
 
         qs = visible_measurement_queryset(user, qs)
 
-        published_status = getattr(
-            CollectionPropertyValue, "STATUS_PUBLISHED", "published"
-        )
-        user_id = getattr(user, "id", None)
-        owned_ids = scope_queryset(user, qs, "owned").values("pk")
-        published_ids = publication_states_queryset(
-            user, qs, [published_status]
-        ).values("pk")
+        published_status = CollectionPropertyValue.STATUS_PUBLISHED
+        user_id = getattr(user, "pk", None)
 
+        # Visibility already checked each generated row against its raw source.
         return qs.annotate(
             owner_order=Case(
-                When(pk__in=owned_ids, then=Value(0)),
+                When(
+                    Q(is_derived=False, owner_id=user_id)
+                    | Q(is_derived=True, derived_from__owner_id=user_id),
+                    then=Value(0),
+                ),
                 default=Value(1),
                 output_field=IntegerField(),
             )
-            if user_id
+            if user_id is not None and is_active_actor(user)
             else Value(1),
             publication_order=Case(
-                When(pk__in=published_ids, then=Value(0)),
+                When(
+                    Q(is_derived=False, publication_status=published_status)
+                    | Q(
+                        is_derived=True,
+                        derived_from__publication_status=published_status,
+                    ),
+                    then=Value(0),
+                ),
                 default=Value(1),
                 output_field=IntegerField(),
             ),

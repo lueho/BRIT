@@ -170,6 +170,35 @@ class GeneratedConsumerNumericalTests(TestCase):
         )
         self.assertEqual([value.pk for value in values], [expected.pk, other.pk])
 
+    def test_display_priority_does_not_repeat_visibility_subqueries(self):
+        collection_ids = [self.collection.pk]
+        base = CollectionPropertyValue.objects.filter(collection_id__in=collection_ids)
+        for actor in (AnonymousUser(), self.owner):
+            with self.subTest(actor=actor):
+                visible = visible_measurement_queryset(actor, base)
+                displayed = Collection.visible_collectionpropertyvalues(
+                    collection_ids, actor
+                )
+                self.assertEqual(
+                    str(displayed.query).count("SELECT"),
+                    str(visible.query).count("SELECT"),
+                )
+
+    def test_display_inactive_owner_has_no_priority_over_published_value(self):
+        archived = self._raw(self.specific, self.specific_unit, "150", state="archived")
+        published = self._raw(
+            self.specific,
+            self.specific_unit,
+            "350",
+            owner=self.stranger,
+            state="published",
+        )
+        self.owner.is_active = False
+        displayed = Collection.visible_collectionpropertyvalues(
+            [self.collection.pk], self.owner
+        )
+        self.assertEqual(list(displayed), [published, archived])
+
     def test_background_export_actor_is_used_for_source_selection(self):
         source = self._raw(self.total, self.total_unit, "300")
         generated, _action = create_or_update_derived_cpv(source, owner=self.stranger)
