@@ -10,10 +10,7 @@ def mark_existing_authors_corresponding(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        (
-            "bibliography",
-            "0013_author_content_revision_licence_content_revision_and_more",
-        ),
+        ("bibliography", "0001_squashed_0012"),
         ("processes", "0017_process_content_revision_and_more"),
     ]
 
