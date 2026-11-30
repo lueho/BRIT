@@ -1,5 +1,9 @@
+from django.contrib.auth.models import User
 from django.forms.widgets import HiddenInput
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
+from django_tomselect.app_settings import TomSelectConfig
+from django_tomselect.middleware import TomSelectMiddleware
+from django_tomselect.widgets import TomSelectModelMultipleWidget, TomSelectModelWidget
 
 from ..widgets import (
     CreateEnabledTomSelectModelMultipleWidget,
@@ -8,6 +12,60 @@ from ..widgets import (
     RangeSliderWidget,
     SourceListWidget,
 )
+
+
+class TomSelectInvalidSelectedValueTestCase(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = User.objects.create_user(username="tomselect-valid-user")
+
+    def _get_context(self, widget, value):
+        request = RequestFactory().get("/")
+        request.user = self.user
+        captured = {}
+
+        def get_response(_request):
+            captured["context"] = widget.get_context("owner", value, None)
+            return None
+
+        TomSelectMiddleware(get_response)(request)
+        return captured["context"]
+
+    def test_model_widget_ignores_non_numeric_selected_value(self):
+        widget = TomSelectModelWidget(
+            config=TomSelectConfig(
+                url="user-autocomplete",
+                value_field="id",
+                label_field="username",
+            )
+        )
+        context = self._get_context(widget, "69OtX")
+        self.assertEqual(context["widget"]["selected_options"], [])
+
+    def test_model_multiple_widget_drops_invalid_values_and_keeps_valid_ones(self):
+        widget = TomSelectModelMultipleWidget(
+            config=TomSelectConfig(
+                url="user-autocomplete",
+                value_field="id",
+                label_field="username",
+            )
+        )
+        context = self._get_context(widget, [str(self.user.pk), "69OtX"])
+        self.assertEqual(
+            [opt["value"] for opt in context["widget"]["selected_options"]],
+            [str(self.user.pk)],
+        )
+
+    def test_model_multiple_widget_returns_empty_when_all_values_invalid(self):
+        widget = TomSelectModelMultipleWidget(
+            config=TomSelectConfig(
+                url="user-autocomplete",
+                value_field="id",
+                label_field="username",
+            )
+        )
+        context = self._get_context(widget, ["69OtX", "also-bad"])
+        self.assertEqual(context["widget"]["selected_options"], [])
 
 
 class CreateEnabledTomSelectWidgetTestCase(TestCase):

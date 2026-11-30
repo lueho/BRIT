@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 from django.contrib.auth.models import AnonymousUser, User
 from django.test import RequestFactory, TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from maps.models import Location, Region
@@ -316,6 +317,22 @@ class SampleFilterTestCase(TestCase):
             list(filtr.qs),
             [self.sample_substrate, self.sample_equivalent],
         )
+
+    def test_sample_list_with_non_numeric_raw_parameter_returns_200_with_form_error(
+        self,
+    ):
+        response = self.client.get(
+            reverse("sample-list"),
+            {
+                "raw_parameter": "69OtX",
+                "scope": "published",
+                "ordering": "name",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("raw_parameter", response.context["filter"].form.errors)
+        self.assertEqual(response.context["object_list"].count(), 0)
 
     def test_component_group_filter_returns_samples_with_measurements_or_compositions_in_group(
         self,
