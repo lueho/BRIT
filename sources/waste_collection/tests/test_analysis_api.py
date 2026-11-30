@@ -347,14 +347,15 @@ class CollectionAnalysisApiTests(APITestCase):
             )
             ids.append(successor.pk)
 
-        self.get_extended({"id": ids[:1], "page_size": 1})
+        self.analyst.get_all_permissions()
         with CaptureQueriesContext(connection) as single:
-            one = self.get_extended({"id": ids[:1], "page_size": 1})
+            one = self.get_extended({"id": ids, "page_size": 1})
         with CaptureQueriesContext(connection) as several:
             many = self.get_extended({"id": ids, "page_size": 4})
 
         self.assertEqual(one.status_code, 200)
         self.assertEqual(many.status_code, 200)
+        self.assertEqual(len(one.data["results"]), 1)
         self.assertEqual(len(many.data["results"]), 4)
         for index, row in enumerate(many.data["results"]):
             self.assertEqual(row["connection_rate_2024"], index)
