@@ -169,6 +169,27 @@ class SampleCompositionNormalizationTestCase(TestCase):
             [("Zinc", 0.5), ("Other", 99.5)],
         )
 
+    def test_trace_shares_keep_visible_precision(self):
+        sample, group = self._sample_with_group("Trace precision")
+        dm = MaterialComponent.objects.create(name="Dry matter", owner=self.owner)
+        mg_per_kg = Unit.objects.create(name="mg/kg", symbol="mg/kg", owner=self.owner)
+        self._measure(sample, group, "Zinc", "141", unit=mg_per_kg, basis=dm)
+        self._measure(sample, group, "Cadmium", "0.27", unit=mg_per_kg, basis=dm)
+
+        composition = get_sample_normalized_compositions(sample)[0]
+
+        self.assertEqual(
+            [
+                (share["component_name"], share["as_percentage"])
+                for share in composition["shares"]
+            ],
+            [
+                ("Zinc", "0.014% of DM"),
+                ("Cadmium", "0.000027% of DM"),
+                ("Other", "99.986% of DM"),
+            ],
+        )
+
     def test_converts_units_on_dry_matter_basis_too(self):
         sample, group = self._sample_with_group("DM Units")
         dm = MaterialComponent.objects.create(name="Dry matter", owner=self.owner)
