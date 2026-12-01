@@ -1,0 +1,43 @@
+{% extends "simple_form_card.html" %}
+
+{% block extra_pre_form_content %}
+  <div class="alert alert-info small">
+    <p>
+      Upload a strict BRIT sample import table. The importer creates private samples,
+      their composition settings, and component measurements in one atomic import.
+      Materials, series, timesteps, units, components, analytical methods, and sources
+      must already exist and be accessible to you.
+    </p>
+    <p class="mb-0">
+      <a href="{% url 'sample-import-template' %}">Download the TSV template</a>.
+      Reference fields accept exact names or <code>id:&lt;primary key&gt;</code>.
+      Repeat the sample metadata on every measurement row; blank series fields create
+      standalone samples. Separate multiple sources with semicolons.
+    </p>
+  </div>
+  {% if import_issues %}
+    <div class="alert alert-danger" role="alert">
+      <h2 class="h6">The file could not be imported</h2>
+      <ul class="mb-0">
+        {% for issue in import_issues %}
+          <li>
+            {% if issue.row_number %}Row {{ issue.row_number }}{% else %}File{% endif %}{% if issue.field %}, {{ issue.field }}{% endif %}:
+            {{ issue.message }}
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+{% endblock extra_pre_form_content %}
+
+{% block submit_button %}
+  <input type="submit"
+         name="action"
+         value="Preview import"
+         class="btn btn-primary"
+         id="submit-id-preview">
+{% endblock submit_button %}
+
+{% block cancel_button %}
+  <a class="btn btn-outline-secondary ms-2" href="{% url 'sample-list-owned' %}">Cancel</a>
+{% endblock cancel_button %}

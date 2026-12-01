@@ -6,6 +6,7 @@ from django.forms import (
     CharField,
     DateTimeField,
     DateTimeInput,
+    FileField,
     ModelChoiceField,
     ModelForm,
     TextInput,
@@ -28,6 +29,7 @@ from utils.forms import (
     ModalModelFormMixin,
     QuerysetTomSelectModelChoiceField,
     QuerysetTomSelectModelMultipleChoiceField,
+    SimpleForm,
     SimpleModelForm,
     SourcesFieldMixin,
     UserCreatedObjectFormMixin,
@@ -58,6 +60,13 @@ from .models import (
     SampleSeries,
     get_or_create_sample_substrate_category,
 )
+
+
+class SampleImportUploadForm(SimpleForm):
+    file = FileField(
+        label="Sample import file",
+        help_text="Upload the strict BRIT sample import template as .tsv or .xlsx.",
+    )
 
 
 class MaterialCategoryModelForm(SimpleModelForm):

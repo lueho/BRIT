@@ -315,6 +315,16 @@ urlpatterns = [
         views.SampleListFileExportView.as_view(),
         name="sample-list-export",
     ),
+    path(
+        "samples/import/",
+        views.SampleImportView.as_view(),
+        name="sample-import",
+    ),
+    path(
+        "samples/import/template/",
+        views.SampleImportTemplateView.as_view(),
+        name="sample-import-template",
+    ),
     path("samples/create/", views.SampleCreateView.as_view(), name="sample-create"),
     path(
         "samples/create/modal/",

@@ -4,21 +4,23 @@ from collections import defaultdict
 from decimal import Decimal
 from urllib.parse import parse_qsl, urlsplit
 
+from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import BooleanField, ExpressionWrapper, F, Q
 from django.db.models.aggregates import Count
 from django.http import (
     Http404,
+    HttpResponse,
     HttpResponseRedirect,
     JsonResponse,
 )
-from django.shortcuts import get_object_or_404
+from django.shortcuts import get_object_or_404, render
 from django.urls import NoReverseMatch, reverse, reverse_lazy
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext
-from django.views.generic import RedirectView, TemplateView, View
+from django.views.generic import FormView, RedirectView, TemplateView, View
 from django.views.generic.detail import SingleObjectMixin
 
 from distributions.models import TemporalDistribution
@@ -112,6 +114,7 @@ from .forms import (
     SampleAddCompositionForm,
     SampleGroupModalModelForm,
     SampleGroupModelForm,
+    SampleImportUploadForm,
     SampleMaintenanceForm,
     SampleModalModelForm,
     SampleQuickCreateForm,
@@ -135,6 +138,12 @@ from .models import (
     get_or_create_sample_substrate_category,
 )
 from .permissions import can_add_data_to_sample
+from .sample_import import (
+    SAMPLE_IMPORT_COLUMNS,
+    SampleImportValidationError,
+    execute_sample_import,
+    prepare_sample_import,
+)
 from .serializers import (
     SampleModelSerializer,
 )
@@ -1567,6 +1576,95 @@ class SampleReviewListView(SampleRepresentationMixin, ReviewObjectFilterView):
 
 class SampleListFileExportView(GenericUserCreatedObjectExportView):
     model_label = "materials.Sample"
+
+
+class SampleImportPermissionMixin(UserPassesTestMixin):
+    def test_func(self):
+        user = self.request.user
+        return user.is_authenticated and all(
+            user.has_perm(permission)
+            for permission in (
+                "materials.add_sample",
+                "materials.change_sample",
+                "materials.add_componentmeasurement",
+            )
+        )
+
+
+class SampleImportView(SampleImportPermissionMixin, FormView):
+    form_class = SampleImportUploadForm
+    template_name = "materials/sample_import_form.html"
+    session_key = "materials_sample_import_preview"
+
+    def post(self, request, *args, **kwargs):
+        if request.POST.get("action") == "confirm":
+            return self.confirm_import()
+        return super().post(request, *args, **kwargs)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.setdefault("form_title", "Import samples from file")
+        return context
+
+    def form_valid(self, form):
+        try:
+            plan = prepare_sample_import(form.cleaned_data["file"], self.request.user)
+        except SampleImportValidationError as exc:
+            form.add_error(None, "The file could not be validated.")
+            return self.render_to_response(
+                self.get_context_data(form=form, import_issues=exc.issues)
+            )
+
+        self.request.session[self.session_key] = {
+            "payload": plan.payload,
+            "file_name": plan.file_name,
+            "row_count": plan.row_count,
+        }
+        self.request.session.modified = True
+        return render(
+            self.request,
+            "materials/sample_import_preview.html",
+            {"plan": plan},
+        )
+
+    def confirm_import(self):
+        stored = self.request.session.get(self.session_key)
+        form = self.get_form()
+        if stored is None:
+            form.add_error(
+                None, "Upload and preview a file before confirming an import."
+            )
+            return self.render_to_response(self.get_context_data(form=form))
+        try:
+            result = execute_sample_import(stored["payload"], self.request.user)
+        except SampleImportValidationError as exc:
+            form.add_error(None, "The import could not be completed.")
+            return self.render_to_response(
+                self.get_context_data(form=form, import_issues=exc.issues)
+            )
+        except ValidationError as exc:
+            form.add_error(None, exc.messages)
+            return self.render_to_response(self.get_context_data(form=form))
+
+        del self.request.session[self.session_key]
+        messages.success(
+            self.request,
+            f"Imported {result.sample_count} sample(s) with "
+            f"{result.measurement_count} measurement(s) as private records.",
+        )
+        return HttpResponseRedirect(reverse("sample-list-owned"))
+
+
+class SampleImportTemplateView(SampleImportPermissionMixin, View):
+    def get(self, request, *args, **kwargs):
+        response = HttpResponse(
+            "\t".join(SAMPLE_IMPORT_COLUMNS) + "\n",
+            content_type="text/tab-separated-values; charset=utf-8",
+        )
+        response["Content-Disposition"] = (
+            'attachment; filename="brit-sample-import-template.tsv"'
+        )
+        return response
 
 
 class SampleCreateView(UserCreatedObjectCreateView):

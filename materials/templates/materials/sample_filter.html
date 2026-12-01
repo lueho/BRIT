@@ -93,6 +93,13 @@
 {% endblock list_table %}
 {% block options_pane_body %}
     {{ block.super }}
+    {% if perms.materials.add_sample and perms.materials.change_sample and perms.materials.add_componentmeasurement %}
+        <a class="btn btn-outline-primary w-100 mb-2"
+           href="{% url 'sample-import' %}"
+           aria-label="Import samples from file">
+            <i class="fas fa-file-import"></i> Import samples from file
+        </a>
+    {% endif %}
     {% export_modal_button "sample-list-export" list_type=list_type button_classes="btn btn-outline-secondary w-100" %}
 {% endblock options_pane_body %}
 {% block learning_pane_body %}
