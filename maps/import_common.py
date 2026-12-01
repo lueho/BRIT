@@ -97,6 +97,77 @@ class _Rollback(Exception):
     """Raised to undo a dry run or a failed import inside its transaction."""
 
 
+class GeometryRepairError(Exception):
+    """An invalid geometry cannot be repaired without changing its area."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+REPAIRABLE_VALID_REASONS = ("Ring Self-intersection", "Self-intersection")
+
+
+def _polygonal_parts(geometry):
+    """Flatten a repair result to its Polygon members."""
+    members = geometry if geometry.geom_type == "GeometryCollection" else [geometry]
+    polygons = []
+    for member in members:
+        if member.geom_type == "MultiPolygon":
+            polygons.extend(member)
+        elif member.geom_type == "Polygon":
+            polygons.append(member)
+    return polygons
+
+
+def repair_geometry(geometry):
+    """Repair an invalid polygonal geometry whose footprint is unambiguous.
+
+    Only ring self-intersections (``Ring Self-intersection`` /
+    ``Self-intersection``, e.g. the point-touch slits GISCO LAU/NUTS
+    releases carry) are repaired; every other defect raises
+    :class:`GeometryRepairError`. Each input polygon part is made valid on
+    its own and must keep its area within 1e-6 relatively — a point-touch
+    or slit repair keeps the same point set exactly — and the repaired
+    parts must not overlap each other: their union must keep the summed
+    area. Matching net area alone is never accepted: overlapping parts
+    plus a detached hole can keep the total while moving land. Returns
+    ``(geometry, None)`` for valid input and ``(union, reason)`` for a
+    repaired one, coerced to the ``MultiPolygon`` a ``GeoPolygon`` stores.
+    """
+    if geometry.valid:
+        return geometry, None
+    reason = geometry.valid_reason
+    if not reason or not reason.startswith(REPAIRABLE_VALID_REASONS):
+        raise GeometryRepairError(reason)
+    parts = geometry if geometry.geom_type == "MultiPolygon" else [geometry]
+    repaired_parts = []
+    for part in parts:
+        polygons = _polygonal_parts(part.make_valid())
+        repaired_area = sum(polygon.area for polygon in polygons)
+        if (
+            not polygons
+            or part.area <= 0
+            or any(polygon.empty or not polygon.valid for polygon in polygons)
+            or abs(repaired_area - part.area) > 1e-6 * part.area
+        ):
+            raise GeometryRepairError(reason)
+        repaired_parts.extend(polygons)
+    total = sum(polygon.area for polygon in repaired_parts)
+    union = MultiPolygon(*repaired_parts, srid=geometry.srid).unary_union
+    if (
+        union.geom_type not in ("Polygon", "MultiPolygon")
+        or not union.valid
+        or total <= 0
+        or abs(union.area - total) > 1e-6 * total
+    ):
+        raise GeometryRepairError(reason)
+    if union.geom_type == "Polygon":
+        union = MultiPolygon(union, srid=geometry.srid)
+    union.srid = geometry.srid
+    return union, reason
+
+
 def _upsert_geometry(region, geometry):
     """Store the borders, returning whether they changed.
 

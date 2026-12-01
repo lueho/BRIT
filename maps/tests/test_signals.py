@@ -19,16 +19,20 @@ class SubclassRegionGeoJSONCacheInvalidationTests(SimpleTestCase):
     def test_a_lau_region_save_clears_the_region_namespace(self):
         instance = LauRegion(id=5, owner_id=1)
         geojson_cache = Mock()
+        geojson_cache.delete_pattern.return_value = 0
         with patch("maps.signals.get_geojson_cache", return_value=geojson_cache):
-            post_save.send(sender=LauRegion, instance=instance)
+            with self.assertNoLogs("maps.signals", level="ERROR"):
+                post_save.send(sender=LauRegion, instance=instance)
         geojson_cache.delete.assert_any_call("region_geojson:id:5")
         geojson_cache.delete_pattern.assert_any_call("region_geojson:*")
 
     def test_a_nuts_region_save_clears_the_region_namespace(self):
         instance = NutsRegion(id=7, owner_id=1)
         geojson_cache = Mock()
+        geojson_cache.delete_pattern.return_value = 0
         with patch("maps.signals.get_geojson_cache", return_value=geojson_cache):
-            post_save.send(sender=NutsRegion, instance=instance)
+            with self.assertNoLogs("maps.signals", level="ERROR"):
+                post_save.send(sender=NutsRegion, instance=instance)
         geojson_cache.delete.assert_any_call("region_geojson:id:7")
         geojson_cache.delete_pattern.assert_any_call("region_geojson:*")
 

@@ -24,6 +24,12 @@ DE1_GEOMETRY = {
         [[[9.0, 47.5], [13.0, 47.5], [13.0, 50.5], [9.0, 50.5], [9.0, 47.5]]]
     ],
 }
+SLIT_GEOMETRY = {
+    # The ring revisits (1, 2): a zero-width slit, invalid but
+    # area-preserving.
+    "type": "Polygon",
+    "coordinates": [[[0, 0], [2, 0], [2, 2], [1, 2], [1, 1], [1, 2], [0, 2], [0, 0]]],
+}
 
 
 def region(nuts_id, levl_code, name, geometry, **overrides):
@@ -295,6 +301,21 @@ class NutsImportApiTestCase(TestCase):
         self.assertEqual(imported.name_latn, "Deutschland")
         self.assertEqual((imported.mount_type, imported.urbn_type), (1, 2))
 
+    def test_an_invalid_geometry_is_repaired_and_stored_with_a_warning(self):
+        with self.assertLogs("django.contrib.gis", level="WARNING") as logged:
+            response = self.post(
+                self.payload([region("DE", 0, "Deutschland", SLIT_GEOMETRY)])
+            )
+        self.assertIn("Self-intersection", str(logged.output))
+        self.assertEqual(response.status_code, 201, response.json())
+        report = response.json()
+        self.assertEqual(report["created"], 1)
+        warnings = str(report["warnings"])
+        self.assertIn("repaired an invalid geometry", warnings)
+        self.assertIn("DE", warnings)
+        imported = NutsRegion.objects.get(nuts_id="DE", version__year=2024)
+        self.assertTrue(imported.geom.valid)
+
     def test_a_code_too_short_for_its_level_is_rejected(self):
         response = self.post(
             self.payload([region("DE", 1, "Not a level 1 code", DE_GEOMETRY)])
@@ -315,6 +336,11 @@ class NutsImportApiTestCase(TestCase):
         self.assertEqual(
             response.json()["properties"]["schema_version"]["const"], "1.0"
         )
+        geometry = response.json()["properties"]["regions"]["items"]["properties"][
+            "geometry"
+        ]
+        self.assertIn("ring self-intersections", geometry["description"])
+        self.assertIn("rolls back", geometry["description"])
 
     def test_a_geometry_carrying_the_members_geojson_allows_is_accepted(self):
         """GeoJSON may carry ``bbox``/``crs``, and names may contain quotes."""
