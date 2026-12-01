@@ -35,6 +35,10 @@ from django.utils.translation import gettext_lazy as _
 from bibliography.models import Author, Source
 from materials.models import Material
 from utils.object_management.models import NamedUserCreatedObject
+from utils.object_management.review_warnings import (
+    format_private_linked_objects_warning,
+    visible_private_objects,
+)
 from utils.properties.models import Unit
 
 
@@ -247,6 +251,19 @@ class Process(NamedUserCreatedObject):
 
     def sources_ordered(self):
         return [process_source.source for process_source in self.ordered_sources()]
+
+    def get_submit_review_warning(self, user):
+        private_authors = visible_private_objects(user, self.authors_ordered())
+        private_sources = visible_private_objects(user, self.sources_ordered())
+        linked_materials = self.input_materials + self.output_materials
+        private_materials = visible_private_objects(user, linked_materials)
+        return format_private_linked_objects_warning(
+            [
+                (private_authors, "author", "authors"),
+                (private_sources, "source", "sources"),
+                (private_materials, "material", "materials"),
+            ]
+        )
 
 
 class ProcessAuthor(models.Model):
