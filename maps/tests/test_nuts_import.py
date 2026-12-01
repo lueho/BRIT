@@ -302,9 +302,11 @@ class NutsImportApiTestCase(TestCase):
         self.assertEqual((imported.mount_type, imported.urbn_type), (1, 2))
 
     def test_an_invalid_geometry_is_repaired_and_stored_with_a_warning(self):
-        response = self.post(
-            self.payload([region("DE", 0, "Deutschland", SLIT_GEOMETRY)])
-        )
+        with self.assertLogs("django.contrib.gis", level="WARNING") as logged:
+            response = self.post(
+                self.payload([region("DE", 0, "Deutschland", SLIT_GEOMETRY)])
+            )
+        self.assertIn("Self-intersection", str(logged.output))
         self.assertEqual(response.status_code, 201, response.json())
         report = response.json()
         self.assertEqual(report["created"], 1)

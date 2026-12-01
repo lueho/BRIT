@@ -456,7 +456,11 @@ class LauImportApiTestCase(TestCase):
         self.assertEqual(lau_row.nuts_parent_id, self.de3_2021.pk)
 
     def test_an_invalid_geometry_is_repaired_and_stored_with_a_warning(self):
-        response = self.post(self.payload([lau("01001000", geometry=SLIT_GEOMETRY)]))
+        with self.assertLogs("django.contrib.gis", level="WARNING") as logged:
+            response = self.post(
+                self.payload([lau("01001000", geometry=SLIT_GEOMETRY)])
+            )
+        self.assertIn("Self-intersection", str(logged.output))
         self.assertEqual(response.status_code, 201, response.json())
         report = response.json()
         self.assertEqual(report["created"], 1)
@@ -478,8 +482,12 @@ class LauImportApiTestCase(TestCase):
             nuts_parent=self.de3_2024,
             borders=GeoPolygon.objects.create(geom=MultiPolygon(invalid)),
         )
-        self.assertFalse(lau_row.borders.geom.valid)
-        response = self.post(self.payload([lau("01001000", geometry=SLIT_GEOMETRY)]))
+        with self.assertLogs("django.contrib.gis", level="WARNING") as logged:
+            self.assertFalse(lau_row.borders.geom.valid)
+            response = self.post(
+                self.payload([lau("01001000", geometry=SLIT_GEOMETRY)])
+            )
+        self.assertIn("Self-intersection", str(logged.output))
         self.assertEqual(response.status_code, 200, response.json())
         report = response.json()
         self.assertEqual((report["updated"], report["geometry_changed"]), (1, 1))
@@ -487,7 +495,11 @@ class LauImportApiTestCase(TestCase):
         self.assertTrue(lau_row.borders.geom.valid)
 
     def test_an_irreparable_geometry_is_a_row_error(self):
-        response = self.post(self.payload([lau("01001000", geometry=BOWTIE_GEOMETRY)]))
+        with self.assertLogs("django.contrib.gis", level="WARNING") as logged:
+            response = self.post(
+                self.payload([lau("01001000", geometry=BOWTIE_GEOMETRY)])
+            )
+        self.assertIn("Self-intersection", str(logged.output))
         self.assertEqual(response.status_code, 400, response.json())
         self.assertIn("cannot be repaired", str(response.json()["errors"]))
         self.assertFalse(LauRegion.objects.exists())

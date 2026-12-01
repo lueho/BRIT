@@ -499,8 +499,10 @@ class RepairGeometryTestCase(TestCase):
 
     def test_a_self_touching_ring_is_repaired_with_the_same_area(self):
         geometry = GEOSGeometry(json.dumps(SLIT_GEOMETRY), srid=4326)
-        self.assertFalse(geometry.valid)
-        repaired, reason = repair_geometry(geometry)
+        with self.assertLogs("django.contrib.gis", level="WARNING") as logged:
+            self.assertFalse(geometry.valid)
+            repaired, reason = repair_geometry(geometry)
+        self.assertIn("Self-intersection", str(logged.output))
         self.assertTrue(repaired.valid)
         self.assertEqual(repaired.geom_type, "MultiPolygon")
         self.assertEqual(repaired.srid, 4326)
@@ -509,25 +511,31 @@ class RepairGeometryTestCase(TestCase):
 
     def test_a_bowtie_raises_a_repair_error(self):
         geometry = GEOSGeometry(json.dumps(BOWTIE_GEOMETRY), srid=4326)
-        self.assertFalse(geometry.valid)
-        with self.assertRaises(GeometryRepairError) as raised:
-            repair_geometry(geometry)
+        with self.assertLogs("django.contrib.gis", level="WARNING") as logged:
+            self.assertFalse(geometry.valid)
+            with self.assertRaises(GeometryRepairError) as raised:
+                repair_geometry(geometry)
+        self.assertIn("Self-intersection", str(logged.output))
         self.assertIn("Self-intersection", str(raised.exception))
 
     def test_equal_net_area_with_a_different_coverage_is_rejected(self):
         geometry = GEOSGeometry(json.dumps(DETACHED_HOLE_GEOMETRY), srid=4326)
-        self.assertFalse(geometry.valid)
-        with self.assertRaises(GeometryRepairError):
-            repair_geometry(geometry)
+        with self.assertLogs("django.contrib.gis", level="WARNING"):
+            self.assertFalse(geometry.valid)
+            with self.assertRaises(GeometryRepairError):
+                repair_geometry(geometry)
 
     def test_overlapping_parts_are_rejected(self):
         geometry = GEOSGeometry(json.dumps(OVERLAPPING_PARTS_GEOMETRY), srid=4326)
-        self.assertFalse(geometry.valid)
-        with self.assertRaises(GeometryRepairError):
-            repair_geometry(geometry)
+        with self.assertLogs("django.contrib.gis", level="WARNING"):
+            self.assertFalse(geometry.valid)
+            with self.assertRaises(GeometryRepairError):
+                repair_geometry(geometry)
 
     def test_a_hole_outside_its_shell_is_rejected(self):
         geometry = GEOSGeometry(json.dumps(HOLE_OUTSIDE_SHELL_GEOMETRY), srid=4326)
-        self.assertFalse(geometry.valid)
-        with self.assertRaises(GeometryRepairError):
-            repair_geometry(geometry)
+        with self.assertLogs("django.contrib.gis", level="WARNING") as logged:
+            self.assertFalse(geometry.valid)
+            with self.assertRaises(GeometryRepairError):
+                repair_geometry(geometry)
+        self.assertIn("outside shell", str(logged.output))
