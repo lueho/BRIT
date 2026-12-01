@@ -334,6 +334,11 @@ class NutsImportApiTestCase(TestCase):
         self.assertEqual(
             response.json()["properties"]["schema_version"]["const"], "1.0"
         )
+        geometry = response.json()["properties"]["regions"]["items"]["properties"][
+            "geometry"
+        ]
+        self.assertIn("ring self-intersections", geometry["description"])
+        self.assertIn("rolls back", geometry["description"])
 
     def test_a_geometry_carrying_the_members_geojson_allows_is_accepted(self):
         """GeoJSON may carry ``bbox``/``crs``, and names may contain quotes."""

@@ -16,9 +16,11 @@ The JSON Schema below documents the ``1.0`` payload and is served at
 Within ``1.0``, ``geometry`` may be omitted or null on rows BRIT already
 holds — the stored borders are kept — but it is required for a row BRIT does
 not hold yet. A new row without a geometry is a row-level error that rolls
-back the whole batch. An invalid geometry is repaired in place when
-``make_valid`` restores it losslessly (same planar area within 0.1%);
-anything else is a row-level error that rolls back the batch.
+back the whole batch. An invalid geometry is only repaired for ring
+self-intersections, per part, when every part keeps its area (within
+``1e-6``) and the parts do not overlap — matching net area alone never
+counts as repaired. Each repair is reported as a warning; every other
+invalid geometry is a row-level error that rolls back the batch.
 
 Within ``1.0``, ``nuts_parent_id`` may also be omitted: on a row BRIT holds,
 the stored parent is then left untouched, while an explicit ``null`` clears
@@ -116,7 +118,18 @@ LAU_IMPORT_SCHEMA = {
                             "and stores no parent on create."
                         ),
                     },
-                    "geometry": {**GEOMETRY_SCHEMA, "type": ["object", "null"]},
+                    "geometry": {
+                        **GEOMETRY_SCHEMA,
+                        "type": ["object", "null"],
+                        "description": (
+                            "Invalid geometries are only repaired for ring "
+                            "self-intersections where every part keeps its "
+                            "area and the parts do not overlap; the repair "
+                            "is reported as a warning. Every other invalid "
+                            "geometry is a row error that rolls back the "
+                            "batch."
+                        ),
+                    },
                 },
             },
         },

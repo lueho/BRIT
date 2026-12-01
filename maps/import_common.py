@@ -105,44 +105,67 @@ class GeometryRepairError(Exception):
         self.reason = reason
 
 
-def repair_geometry(geometry):
-    """Repair an invalid polygonal geometry when that is lossless.
+REPAIRABLE_VALID_REASONS = ("Ring Self-intersection", "Self-intersection")
 
-    GISCO LAU/NUTS releases carry a few rings that self-intersect at a
-    point; ``ST_MakeValid`` splits them into the same area. Returns
-    ``(geometry, None)`` for valid input and ``(repaired, reason)`` for a
-    repaired one, the result coerced to the ``MultiPolygon`` a
-    ``GeoPolygon`` stores. Raises :class:`GeometryRepairError` when the
-    repair is empty, non-polygonal, still invalid, or changes the planar
-    area by more than 0.1% — a different shape must not pass silently.
+
+def _polygonal_parts(geometry):
+    """Flatten a repair result to its Polygon members."""
+    members = geometry if geometry.geom_type == "GeometryCollection" else [geometry]
+    polygons = []
+    for member in members:
+        if member.geom_type == "MultiPolygon":
+            polygons.extend(member)
+        elif member.geom_type == "Polygon":
+            polygons.append(member)
+    return polygons
+
+
+def repair_geometry(geometry):
+    """Repair an invalid polygonal geometry whose footprint is unambiguous.
+
+    Only ring self-intersections (``Ring Self-intersection`` /
+    ``Self-intersection``, e.g. the point-touch slits GISCO LAU/NUTS
+    releases carry) are repaired; every other defect raises
+    :class:`GeometryRepairError`. Each input polygon part is made valid on
+    its own and must keep its area within 1e-6 relatively — a point-touch
+    or slit repair keeps the same point set exactly — and the repaired
+    parts must not overlap each other: their union must keep the summed
+    area. Matching net area alone is never accepted: overlapping parts
+    plus a detached hole can keep the total while moving land. Returns
+    ``(geometry, None)`` for valid input and ``(union, reason)`` for a
+    repaired one, coerced to the ``MultiPolygon`` a ``GeoPolygon`` stores.
     """
     if geometry.valid:
         return geometry, None
     reason = geometry.valid_reason
-    repaired = geometry.make_valid()
-    if repaired.geom_type == "GeometryCollection":
-        parts = [
-            part for part in repaired if part.geom_type in ("Polygon", "MultiPolygon")
-        ]
-    elif repaired.geom_type in ("Polygon", "MultiPolygon"):
-        parts = [repaired]
-    else:
-        parts = []
-    polygons = []
-    for part in parts:
-        polygons.extend(part if part.geom_type == "MultiPolygon" else [part])
-    if not polygons:
+    if not reason or not reason.startswith(REPAIRABLE_VALID_REASONS):
         raise GeometryRepairError(reason)
-    result = MultiPolygon(*polygons, srid=geometry.srid)
-    area_before = geometry.area
+    parts = geometry if geometry.geom_type == "MultiPolygon" else [geometry]
+    repaired_parts = []
+    for part in parts:
+        polygons = _polygonal_parts(part.make_valid())
+        repaired_area = sum(polygon.area for polygon in polygons)
+        if (
+            not polygons
+            or part.area <= 0
+            or any(polygon.empty or not polygon.valid for polygon in polygons)
+            or abs(repaired_area - part.area) > 1e-6 * part.area
+        ):
+            raise GeometryRepairError(reason)
+        repaired_parts.extend(polygons)
+    total = sum(polygon.area for polygon in repaired_parts)
+    union = MultiPolygon(*repaired_parts, srid=geometry.srid).unary_union
     if (
-        result.empty
-        or not result.valid
-        or area_before <= 0
-        or abs(result.area - area_before) > 0.001 * area_before
+        union.geom_type not in ("Polygon", "MultiPolygon")
+        or not union.valid
+        or total <= 0
+        or abs(union.area - total) > 1e-6 * total
     ):
         raise GeometryRepairError(reason)
-    return result, reason
+    if union.geom_type == "Polygon":
+        union = MultiPolygon(union, srid=geometry.srid)
+    union.srid = geometry.srid
+    return union, reason
 
 
 def _upsert_geometry(region, geometry):

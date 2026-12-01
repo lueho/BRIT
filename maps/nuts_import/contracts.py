@@ -103,7 +103,18 @@ NUTS_IMPORT_SCHEMA = {
                     "mount_type": {"type": ["integer", "null"]},
                     "urbn_type": {"type": ["integer", "null"]},
                     "coast_type": {"type": ["integer", "null"]},
-                    "geometry": {**GEOMETRY_SCHEMA, "type": ["object", "null"]},
+                    "geometry": {
+                        **GEOMETRY_SCHEMA,
+                        "type": ["object", "null"],
+                        "description": (
+                            "Invalid geometries are only repaired for ring "
+                            "self-intersections where every part keeps its "
+                            "area and the parts do not overlap; the repair "
+                            "is reported as a warning. Every other invalid "
+                            "geometry is a row error that rolls back the "
+                            "batch."
+                        ),
+                    },
                 },
             },
         },

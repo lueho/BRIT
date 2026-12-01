@@ -460,6 +460,34 @@ BOWTIE_GEOMETRY = {
     "type": "Polygon",
     "coordinates": [[[0, 0], [2, 2], [2, 0], [0, 2], [0, 0]]],
 }
+DETACHED_HOLE_GEOMETRY = {
+    # Two 2x2 squares offset by (1,1); the first carries a 1x1 interior
+    # ring outside its shell. Net area 7 == make_valid's 7, but coverage
+    # changes: the overlap disappears and the hole becomes land.
+    "type": "MultiPolygon",
+    "coordinates": [
+        [
+            [[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]],
+            [[3, 0], [4, 0], [4, 1], [3, 1], [3, 0]],
+        ],
+        [[[1, 1], [3, 1], [3, 3], [1, 3], [1, 1]]],
+    ],
+}
+OVERLAPPING_PARTS_GEOMETRY = {
+    # Two overlapping members, no holes: valid members, invalid footprint.
+    "type": "MultiPolygon",
+    "coordinates": [
+        [[[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]]],
+        [[[1, 1], [3, 1], [3, 3], [1, 3], [1, 1]]],
+    ],
+}
+HOLE_OUTSIDE_SHELL_GEOMETRY = {
+    "type": "Polygon",
+    "coordinates": [
+        [[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]],
+        [[10, 10], [11, 10], [11, 11], [10, 11], [10, 10]],
+    ],
+}
 
 
 class RepairGeometryTestCase(TestCase):
@@ -485,3 +513,21 @@ class RepairGeometryTestCase(TestCase):
         with self.assertRaises(GeometryRepairError) as raised:
             repair_geometry(geometry)
         self.assertIn("Self-intersection", str(raised.exception))
+
+    def test_equal_net_area_with_a_different_coverage_is_rejected(self):
+        geometry = GEOSGeometry(json.dumps(DETACHED_HOLE_GEOMETRY), srid=4326)
+        self.assertFalse(geometry.valid)
+        with self.assertRaises(GeometryRepairError):
+            repair_geometry(geometry)
+
+    def test_overlapping_parts_are_rejected(self):
+        geometry = GEOSGeometry(json.dumps(OVERLAPPING_PARTS_GEOMETRY), srid=4326)
+        self.assertFalse(geometry.valid)
+        with self.assertRaises(GeometryRepairError):
+            repair_geometry(geometry)
+
+    def test_a_hole_outside_its_shell_is_rejected(self):
+        geometry = GEOSGeometry(json.dumps(HOLE_OUTSIDE_SHELL_GEOMETRY), srid=4326)
+        self.assertFalse(geometry.valid)
+        with self.assertRaises(GeometryRepairError):
+            repair_geometry(geometry)
