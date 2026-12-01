@@ -12,7 +12,12 @@ from dataclasses import dataclass, field
 
 from django.db import transaction
 
-from maps.import_common import _Rollback, _upsert_geometry
+from maps.import_common import (
+    GeometryRepairError,
+    _Rollback,
+    _upsert_geometry,
+    repair_geometry,
+)
 from maps.models import (
     Catchment,
     LauRegion,
@@ -191,6 +196,22 @@ def _upsert_lau(
 ):
     key = (row["cntr_code"], row["lau_id"])
     label = f"{row['cntr_code']}/{row['lau_id']}"
+
+    geometry = row.get("geometry")
+    if geometry is not None:
+        try:
+            geometry, repair_reason = repair_geometry(geometry)
+        except GeometryRepairError as exc:
+            report.errors.append(
+                f"{label}: invalid geometry that cannot be repaired without "
+                f"changing its area ({exc})"
+            )
+            return
+        if repair_reason:
+            report.warnings.append(
+                f"{label}: repaired an invalid geometry ({repair_reason})"
+            )
+            row["geometry"] = geometry
 
     parent = None
     parent_id = row.get("nuts_parent_id")

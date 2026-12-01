@@ -97,6 +97,54 @@ class _Rollback(Exception):
     """Raised to undo a dry run or a failed import inside its transaction."""
 
 
+class GeometryRepairError(Exception):
+    """An invalid geometry cannot be repaired without changing its area."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def repair_geometry(geometry):
+    """Repair an invalid polygonal geometry when that is lossless.
+
+    GISCO LAU/NUTS releases carry a few rings that self-intersect at a
+    point; ``ST_MakeValid`` splits them into the same area. Returns
+    ``(geometry, None)`` for valid input and ``(repaired, reason)`` for a
+    repaired one, the result coerced to the ``MultiPolygon`` a
+    ``GeoPolygon`` stores. Raises :class:`GeometryRepairError` when the
+    repair is empty, non-polygonal, still invalid, or changes the planar
+    area by more than 0.1% — a different shape must not pass silently.
+    """
+    if geometry.valid:
+        return geometry, None
+    reason = geometry.valid_reason
+    repaired = geometry.make_valid()
+    if repaired.geom_type == "GeometryCollection":
+        parts = [
+            part for part in repaired if part.geom_type in ("Polygon", "MultiPolygon")
+        ]
+    elif repaired.geom_type in ("Polygon", "MultiPolygon"):
+        parts = [repaired]
+    else:
+        parts = []
+    polygons = []
+    for part in parts:
+        polygons.extend(part if part.geom_type == "MultiPolygon" else [part])
+    if not polygons:
+        raise GeometryRepairError(reason)
+    result = MultiPolygon(*polygons, srid=geometry.srid)
+    area_before = geometry.area
+    if (
+        result.empty
+        or not result.valid
+        or area_before <= 0
+        or abs(result.area - area_before) > 0.001 * area_before
+    ):
+        raise GeometryRepairError(reason)
+    return result, reason
+
+
 def _upsert_geometry(region, geometry):
     """Store the borders, returning whether they changed.
 

@@ -8,12 +8,12 @@ import json
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.contrib.gis.geos import GEOSGeometry
+from django.contrib.gis.geos import GEOSGeometry, MultiPolygon
 from django.db import IntegrityError
 from django.test import TestCase
 from django.urls import reverse
 
-from maps.models import Catchment, LauRegion, NutsRegion, NutsVintage
+from maps.models import Catchment, GeoPolygon, LauRegion, NutsRegion, NutsVintage
 
 DE_GEOMETRY = {
     "type": "MultiPolygon",
@@ -26,6 +26,17 @@ DE1_GEOMETRY = {
     "coordinates": [
         [[[9.0, 47.5], [13.0, 47.5], [13.0, 50.5], [9.0, 50.5], [9.0, 47.5]]]
     ],
+}
+SLIT_GEOMETRY = {
+    # The ring revisits (1, 2): a zero-width slit, invalid but
+    # area-preserving — the same defect as the 10 GISCO LAU 2021 polygons.
+    "type": "Polygon",
+    "coordinates": [[[0, 0], [2, 0], [2, 2], [1, 2], [1, 1], [1, 2], [0, 2], [0, 0]]],
+}
+BOWTIE_GEOMETRY = {
+    # The ring crosses itself at (1, 1): repairing changes the signed area.
+    "type": "Polygon",
+    "coordinates": [[[0, 0], [2, 2], [2, 0], [0, 2], [0, 0]]],
 }
 
 
@@ -443,6 +454,43 @@ class LauImportApiTestCase(TestCase):
         self.assertIn("2021", str(response.json()["errors"]))
         lau_row.refresh_from_db()
         self.assertEqual(lau_row.nuts_parent_id, self.de3_2021.pk)
+
+    def test_an_invalid_geometry_is_repaired_and_stored_with_a_warning(self):
+        response = self.post(self.payload([lau("01001000", geometry=SLIT_GEOMETRY)]))
+        self.assertEqual(response.status_code, 201, response.json())
+        report = response.json()
+        self.assertEqual(report["created"], 1)
+        warnings = str(report["warnings"])
+        self.assertIn("repaired an invalid geometry", warnings)
+        self.assertIn("01001000", warnings)
+        imported = LauRegion.objects.get(lau_id="01001000", year=2018)
+        self.assertTrue(imported.geom.valid)
+
+    def test_reimporting_a_stored_invalid_geometry_updates_it(self):
+        invalid = GEOSGeometry(json.dumps(SLIT_GEOMETRY), srid=4326)
+        lau_row = LauRegion.objects.create(
+            name="Flensburg",
+            country="DE",
+            cntr_code="DE",
+            lau_id="01001000",
+            lau_name="Flensburg",
+            year=2018,
+            nuts_parent=self.de3_2024,
+            borders=GeoPolygon.objects.create(geom=MultiPolygon(invalid)),
+        )
+        self.assertFalse(lau_row.borders.geom.valid)
+        response = self.post(self.payload([lau("01001000", geometry=SLIT_GEOMETRY)]))
+        self.assertEqual(response.status_code, 200, response.json())
+        report = response.json()
+        self.assertEqual((report["updated"], report["geometry_changed"]), (1, 1))
+        lau_row.refresh_from_db()
+        self.assertTrue(lau_row.borders.geom.valid)
+
+    def test_an_irreparable_geometry_is_a_row_error(self):
+        response = self.post(self.payload([lau("01001000", geometry=BOWTIE_GEOMETRY)]))
+        self.assertEqual(response.status_code, 400, response.json())
+        self.assertIn("cannot be repaired", str(response.json()["errors"]))
+        self.assertFalse(LauRegion.objects.exists())
 
     def test_a_geometry_change_on_a_referenced_region_warns(self):
         self.post(self.payload([lau("01001000")]))

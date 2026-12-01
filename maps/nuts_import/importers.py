@@ -10,7 +10,12 @@ from dataclasses import dataclass, field
 
 from django.db import transaction
 
-from maps.import_common import _Rollback, _upsert_geometry
+from maps.import_common import (
+    GeometryRepairError,
+    _Rollback,
+    _upsert_geometry,
+    repair_geometry,
+)
 from maps.models import NutsRegion, NutsVintage
 from maps.signals import deferred_geojson_invalidation
 
@@ -83,6 +88,22 @@ def _resolve_parent(data, vintage, report, dry_run):
 
 
 def _upsert_region(data, vintage, user, report, dry_run=False):
+    geometry = data.get("geometry")
+    if geometry is not None:
+        try:
+            geometry, repair_reason = repair_geometry(geometry)
+        except GeometryRepairError as exc:
+            report.errors.append(
+                f"{data['nuts_id']}: invalid geometry that cannot be repaired "
+                f"without changing its area ({exc})"
+            )
+            return
+        if repair_reason:
+            report.warnings.append(
+                f"{data['nuts_id']}: repaired an invalid geometry ({repair_reason})"
+            )
+            data["geometry"] = geometry
+
     if (
         data["levl_code"]
         and not data.get("parent_nuts_id")

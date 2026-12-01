@@ -16,7 +16,9 @@ The JSON Schema below documents the ``1.0`` payload and is served at
 Within ``1.0``, ``geometry`` may be omitted or null on rows BRIT already
 holds — the stored borders are kept — but it is required for a row BRIT does
 not hold yet. A new row without a geometry is a row-level error that rolls
-back the whole batch.
+back the whole batch. An invalid geometry is repaired in place when
+``make_valid`` restores it losslessly (same planar area within 0.1%);
+anything else is a row-level error that rolls back the batch.
 
 Within ``1.0``, ``nuts_parent_id`` may also be omitted: on a row BRIT holds,
 the stored parent is then left untouched, while an explicit ``null`` clears
