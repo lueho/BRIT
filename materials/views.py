@@ -1,11 +1,13 @@
 import json
 import logging
+import uuid
 from collections import defaultdict
 from decimal import Decimal
 from urllib.parse import parse_qsl, urlsplit
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
+from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import BooleanField, ExpressionWrapper, F, Q
@@ -1615,7 +1617,9 @@ class SampleImportView(SampleImportPermissionMixin, FormView):
                 self.get_context_data(form=form, import_issues=exc.issues)
             )
 
+        preview_id = uuid.uuid4().hex
         self.request.session[self.session_key] = {
+            "preview_id": preview_id,
             "payload": plan.payload,
             "file_name": plan.file_name,
             "row_count": plan.row_count,
@@ -1624,7 +1628,7 @@ class SampleImportView(SampleImportPermissionMixin, FormView):
         return render(
             self.request,
             "materials/sample_import_preview.html",
-            {"plan": plan},
+            {"plan": plan, "preview_id": preview_id},
         )
 
     def confirm_import(self):
@@ -1635,16 +1639,32 @@ class SampleImportView(SampleImportPermissionMixin, FormView):
                 None, "Upload and preview a file before confirming an import."
             )
             return self.render_to_response(self.get_context_data(form=form))
+        preview_id = self.request.POST.get("preview_id", "")
+        if preview_id != stored.get("preview_id"):
+            form.add_error(
+                None,
+                "This preview is no longer current; upload and preview the file again.",
+            )
+            return self.render_to_response(self.get_context_data(form=form))
+        claim_key = f"materials-sample-import-claim:{self.request.user.pk}:{preview_id}"
+        if not cache.add(claim_key, "claimed", timeout=24 * 60 * 60):
+            form.add_error(None, "This preview has already been submitted for import.")
+            return self.render_to_response(self.get_context_data(form=form))
         try:
             result = execute_sample_import(stored["payload"], self.request.user)
         except SampleImportValidationError as exc:
+            cache.delete(claim_key)
             form.add_error(None, "The import could not be completed.")
             return self.render_to_response(
                 self.get_context_data(form=form, import_issues=exc.issues)
             )
         except ValidationError as exc:
+            cache.delete(claim_key)
             form.add_error(None, exc.messages)
             return self.render_to_response(self.get_context_data(form=form))
+        except Exception:
+            cache.delete(claim_key)
+            raise
 
         del self.request.session[self.session_key]
         messages.success(
@@ -2768,12 +2788,12 @@ class RemoveSeasonalVariationView(LoginRequiredMixin, UserCreatedObjectDetailVie
         series = self.get_object().sample.series
         distribution = self.get_distribution()
         with transaction.atomic():
-            for sample in self._affected_samples(series, distribution):
-                with content_mutation(
-                    request.user, sample, action="delete"
-                ) as locked_sample:
-                    locked_sample.delete()
             with content_mutation(request.user, series, action="edit") as locked_series:
+                for sample in self._affected_samples(locked_series, distribution):
+                    with content_mutation(
+                        request.user, sample, action="delete"
+                    ) as locked_sample:
+                        locked_sample.delete()
                 if locked_series.temporal_distributions.filter(
                     pk=distribution.pk
                 ).exists():

@@ -10,10 +10,12 @@ import csv
 import io
 import re
 import zipfile
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal, InvalidOperation
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.forms import DateTimeField, DecimalField, IntegerField
@@ -121,11 +123,21 @@ def _issue(issues, row_number, field, message):
     )
 
 
-def _text_cell(value):
+def _number_format_includes_time(number_format):
+    if not number_format:
+        return False
+    normalized = re.sub(r'"[^"]*"', "", str(number_format).lower())
+    normalized = re.sub(r"\[[^\]]*\]", "", normalized)
+    return bool(re.search(r"[hs]", normalized))
+
+
+def _text_cell(value, number_format=None):
     if value is None:
         return ""
     if isinstance(value, datetime):
-        if value.time() == time(0, 0):
+        if value.time() == time(0, 0) and not _number_format_includes_time(
+            number_format
+        ):
             return value.date().isoformat()
         return value.replace(tzinfo=None).isoformat(sep=" ")
     if isinstance(value, date):
@@ -137,7 +149,8 @@ def _text_cell(value):
 
 def _header_issues(header):
     issues = []
-    duplicated = sorted({column for column in header if header.count(column) > 1})
+    header_counts = Counter(header)
+    duplicated = sorted(column for column, count in header_counts.items() if count > 1)
     if duplicated:
         issues.append(
             SampleImportIssue(
@@ -282,12 +295,26 @@ def parse_sample_import_file(uploaded_file):
                         )
                     ]
                 )
-            matrix = [
-                [_text_cell(cell) for cell in row]
-                for row in sheet.iter_rows(
-                    values_only=True, max_col=len(SAMPLE_IMPORT_COLUMNS)
+            matrix = []
+            for row_number, row in enumerate(
+                sheet.iter_rows(values_only=False, max_col=len(SAMPLE_IMPORT_COLUMNS)),
+                start=1,
+            ):
+                if row_number > SAMPLE_IMPORT_MAX_ROWS + 1:
+                    raise SampleImportValidationError(
+                        [
+                            SampleImportIssue(
+                                field="file",
+                                message=(
+                                    f"The file contains more than {SAMPLE_IMPORT_MAX_ROWS} "
+                                    "measurement rows."
+                                ),
+                            )
+                        ]
+                    )
+                matrix.append(
+                    [_text_cell(cell.value, cell.number_format) for cell in row]
                 )
-            ]
         except SampleImportValidationError:
             raise
         except Exception as exc:
@@ -728,7 +755,9 @@ def prepare_sample_import(uploaded_file, user):
             "timestep": prepared["timestep"].pk if prepared["timestep"] else None,
             "location": prepared["location"],
             "description": prepared["description"],
-            "sample_sources": tuple(source.pk for source in prepared["sample_sources"]),
+            "sample_sources": tuple(
+                sorted(source.pk for source in prepared["sample_sources"])
+            ),
         }
         if sample_name not in grouped:
             grouped[sample_name] = {"metadata": metadata, "rows": []}
@@ -736,6 +765,7 @@ def prepare_sample_import(uploaded_file, user):
             existing = grouped[sample_name]["metadata"]
             field_map = {
                 "sampling_datetime": "sampling_datetime",
+                "datetime_precision": "sampling_datetime",
                 "material": "material",
                 "series": "series",
                 "timestep": "timestep",
@@ -930,16 +960,17 @@ def _parse_payload_datetime(value):
 
 def _measurement_fractions_of(measurement_rows):
     """Choose the composition basis using the same rule as the sample UI."""
-    other_component = MaterialComponent.objects.other()
-    default_component = MaterialComponent.objects.default()
+    other_name = getattr(settings, "DEFAULT_OTHER_MATERIAL_NAME", "Other")
+    other_component = MaterialComponent.objects.filter(name=other_name).first()
+    other_id = other_component.pk if other_component is not None else None
     basis_ids = set()
     for row in measurement_rows:
         component = row["component"]
-        if component.pk != other_component.pk and not component.is_aggregate:
+        if component.pk != other_id and not component.is_aggregate:
             basis_ids.add(row["basis_component"].pk if row["basis_component"] else None)
     if len(basis_ids) == 1 and None not in basis_ids:
         return MaterialComponent.objects.get(pk=next(iter(basis_ids)))
-    return default_component
+    return None
 
 
 def _load_execution_row(measurement_data, user, row_number):
@@ -1075,6 +1106,9 @@ def execute_sample_import(payload, user):
                     row_number=first_row_number,
                     field="series",
                 )
+                series = SampleSeries._base_manager.select_for_update().get(
+                    pk=series.pk
+                )
             timestep = None
             if sample_data.get("timestep_id") is not None:
                 timestep = _required_object(
@@ -1146,6 +1180,7 @@ def execute_sample_import(payload, user):
                 timestep=timestep,
             )
             sample.full_clean()
+            sample._skip_default_composition = True
             sample.save()
             sample.sources.set(sample_sources)
 
@@ -1155,22 +1190,29 @@ def execute_sample_import(payload, user):
                     measurement_row
                 )
             for group, group_rows in rows_by_group.items():
-                if sample.compositions.filter(group=group).exists():
-                    continue
                 composition_actor = authorize_create(actor, Composition, parent=sample)
                 fractions_of = _measurement_fractions_of(group_rows)
-                validate_references(
-                    composition_actor,
-                    {"group": group, "fractions_of": fractions_of},
-                )
-                composition = Composition(
-                    owner=composition_actor,
-                    sample=sample,
-                    group=group,
-                    fractions_of=fractions_of,
-                )
-                composition.save()
-                validate_created_parent(composition, parent=sample)
+                references = {"group": group}
+                if fractions_of is not None:
+                    references["fractions_of"] = fractions_of
+                validate_references(composition_actor, references)
+                composition = sample.compositions.filter(group=group).first()
+                if composition is None:
+                    composition = Composition(
+                        owner=composition_actor,
+                        sample=sample,
+                        group=group,
+                        fractions_of=fractions_of,
+                    )
+                    composition._skip_default_fractions_of = fractions_of is None
+                    composition.save()
+                    validate_created_parent(composition, parent=sample)
+                elif composition.fractions_of_id != (
+                    fractions_of.pk if fractions_of is not None else None
+                ):
+                    composition.fractions_of = fractions_of
+                    composition._skip_default_fractions_of = fractions_of is None
+                    composition.save(update_fields=["fractions_of"])
 
             record_creation(actor, sample)
 

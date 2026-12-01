@@ -1423,7 +1423,7 @@ class SampleExternalRecord(models.Model):
 
 @receiver(post_save, sender=Sample)
 def add_default_composition(sender, instance, created, **kwargs):
-    if created:
+    if created and not getattr(instance, "_skip_default_composition", False):
         Composition.objects.create(
             owner=instance.owner,
             group=MaterialComponentGroup.objects.default(),
@@ -1666,7 +1666,9 @@ class ComponentMeasurement(
 
 @receiver(pre_save, sender=Composition)
 def set_default_material(sender, instance, **kwargs):
-    if instance.fractions_of is None:
+    if instance.fractions_of is None and not getattr(
+        instance, "_skip_default_fractions_of", False
+    ):
         instance.fractions_of = MaterialComponent.objects.default()
 
 

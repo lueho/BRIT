@@ -66,6 +66,7 @@
                   <th>Value</th>
                   <th>Basis</th>
                   <th>Method</th>
+                  <th>Sources</th>
                 </tr>
               </thead>
               <tbody>
@@ -83,6 +84,7 @@
                       </td>
                       <td>{{ measurement.basis_component_label|default:"—" }}</td>
                       <td>{{ measurement.analytical_method_label|default:"—" }}</td>
+                      <td>{{ measurement.source_labels|join:", "|default:"—" }}</td>
                     </tr>
                   {% endfor %}
                 {% endfor %}
@@ -93,6 +95,7 @@
           <form method="post" action="{% url 'sample-import' %}" class="mt-4">
             {% csrf_token %}
             <input type="hidden" name="action" value="confirm">
+            <input type="hidden" name="preview_id" value="{{ preview_id }}">
             <button type="submit" class="btn btn-primary">Confirm import</button>
             <a class="btn btn-outline-secondary ms-2" href="{% url 'sample-import' %}">Back to upload</a>
           </form>

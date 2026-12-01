@@ -1,9 +1,16 @@
 import io
+import re
+import zipfile
+from datetime import datetime
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.db import connection
+from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from openpyxl import Workbook
 
@@ -304,6 +311,105 @@ class SampleImportPreparationTestCase(TestCase):
         self.assertEqual(plan.sample_count, 1)
         self.assertEqual(plan.measurement_count, 2)
 
+    def workbook_upload(self, rows, datetime_number_format=None):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(SAMPLE_IMPORT_COLUMNS)
+        for row in rows:
+            sheet.append(row)
+        if datetime_number_format is not None:
+            cell = sheet.cell(row=2, column=2)
+            cell.value = datetime(2024, 1, 1, 0, 0)
+            cell.number_format = datetime_number_format
+        stream = io.BytesIO()
+        workbook.save(stream)
+        return SimpleUploadedFile(
+            "samples.xlsx",
+            stream.getvalue(),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+    def test_prepare_preserves_explicit_xlsx_midnight_time(self):
+        plan = prepare_sample_import(
+            self.workbook_upload([self.valid_rows()[0]], "yyyy-mm-dd hh:mm:ss"),
+            self.user,
+        )
+
+        self.assertEqual(plan.payload["samples"][0]["datetime_precision"], "time")
+        self.assertIn("T00:00:00", plan.payload["samples"][0]["sampling_datetime"])
+
+    def test_prepare_keeps_date_only_xlsx_midnight_as_date_precision(self):
+        plan = prepare_sample_import(
+            self.workbook_upload([self.valid_rows()[0]], "yyyy-mm-dd"), self.user
+        )
+
+        self.assertEqual(plan.payload["samples"][0]["datetime_precision"], "date")
+
+    def test_xlsx_row_cap_applies_when_sheet_dimension_is_missing(self):
+        rows = [self.valid_rows()[0] for _ in range(4)]
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(SAMPLE_IMPORT_COLUMNS)
+        for row in rows:
+            sheet.append(row)
+        source_stream = io.BytesIO()
+        workbook.save(source_stream)
+        source_stream.seek(0)
+        output_stream = io.BytesIO()
+        with (
+            zipfile.ZipFile(source_stream) as source,
+            zipfile.ZipFile(output_stream, "w") as output,
+        ):
+            for info in source.infolist():
+                data = source.read(info.filename)
+                if info.filename == "xl/worksheets/sheet1.xml":
+                    data = re.sub(rb"<dimension[^>]*/>", b"", data, count=1)
+                output.writestr(info, data)
+        upload = SimpleUploadedFile(
+            "samples.xlsx",
+            output_stream.getvalue(),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+        with (
+            patch("materials.sample_import.SAMPLE_IMPORT_MAX_ROWS", 2),
+            patch("materials.sample_import._rows_from_matrix") as rows_from_matrix,
+        ):
+            with self.assertRaises(SampleImportValidationError) as raised:
+                prepare_sample_import(upload, self.user)
+
+        rows_from_matrix.assert_not_called()
+        self.assertTrue(any(issue.field == "file" for issue in raised.exception.issues))
+
+    def test_prepare_accepts_same_sample_sources_in_different_order(self):
+        second = Source.objects.create(
+            owner=self.user,
+            citation_key="IMP-2",
+            title="Second import source",
+            publication_status="published",
+        )
+        rows = self.valid_rows()
+        rows[0][7] = "IMP-1;IMP-2"
+        rows[1][7] = "IMP-2;IMP-1"
+
+        plan = prepare_sample_import(self.upload(rows), self.user)
+
+        self.assertEqual(
+            plan.payload["samples"][0]["source_ids"], [self.source.pk, second.pk]
+        )
+
+    def test_prepare_rejects_conflicting_sampling_precision(self):
+        rows = self.valid_rows()
+        rows[0][1] = "2024"
+        rows[1][1] = "2024-01-01"
+
+        with self.assertRaises(SampleImportValidationError) as raised:
+            prepare_sample_import(self.upload(rows), self.user)
+
+        self.assertTrue(
+            any(issue.field == "sampling_datetime" for issue in raised.exception.issues)
+        )
+
 
 class SampleImportExecutionTestCase(SampleImportPreparationTestCase):
     def test_execute_creates_private_sample_measurements_and_audit_events(self):
@@ -345,10 +451,116 @@ class SampleImportExecutionTestCase(SampleImportPreparationTestCase):
         composition = sample.compositions.get(group=self.group)
         self.assertEqual(composition.fractions_of, self.dry_matter)
 
+    @override_settings(
+        DEFAULT_MATERIALCOMPONENT_NAME="Import Must Not Create FM",
+        DEFAULT_MATERIALCOMPONENTGROUP_NAME="Import Must Not Create TM",
+        DEFAULT_OTHER_MATERIAL_NAME="Import Must Not Create Other",
+    )
+    def test_execute_does_not_seed_missing_default_vocabulary(self):
+        plan = prepare_sample_import(self.upload(self.valid_rows()), self.user)
+
+        execute_sample_import(plan.payload, self.user)
+
+        self.assertFalse(
+            MaterialComponent.objects.filter(name="Import Must Not Create FM").exists()
+        )
+        self.assertFalse(
+            MaterialComponentGroup.objects.filter(
+                name="Import Must Not Create TM"
+            ).exists()
+        )
+        self.assertFalse(
+            MaterialComponent.objects.filter(
+                name="Import Must Not Create Other"
+            ).exists()
+        )
+
+    def test_execute_does_not_keep_empty_default_composition(self):
+        plan = prepare_sample_import(self.upload(self.valid_rows()), self.user)
+
+        result = execute_sample_import(plan.payload, self.user)
+
+        sample = result.samples[0]
+        default_group = MaterialComponentGroup.objects.default()
+        self.assertFalse(sample.compositions.filter(group=default_group).exists())
+        sample.publication_status = "review"
+        sample.save(update_fields=["publication_status"])
+        sample.approve(user=self.user)
+        self.assertEqual(sample.publication_status, "published")
+
+    def test_execute_locks_series_during_import(self):
+        distribution = TemporalDistribution.objects.create(
+            owner=self.user,
+            name="Locked import distribution",
+            publication_status="published",
+        )
+        timestep = Timestep.objects.create(
+            owner=self.user,
+            name="Locked import timestep",
+            distribution=distribution,
+            publication_status="published",
+        )
+        series = self.material.sample_series.create(
+            owner=self.user,
+            name="Locked import series",
+            publication_status="published",
+        )
+        series.temporal_distributions.add(distribution)
+        rows = self.valid_rows()
+        for row in rows:
+            row[3] = series.name
+            row[4] = timestep.name
+        plan = prepare_sample_import(self.upload(rows), self.user)
+
+        with CaptureQueriesContext(connection) as queries:
+            execute_sample_import(plan.payload, self.user)
+
+        self.assertTrue(
+            any(
+                "FOR UPDATE" in query["sql"].upper()
+                and "materials_sampleseries" in query["sql"]
+                for query in queries
+            )
+        )
+
+    def test_execute_preserves_missing_basis_as_none(self):
+        rows = self.valid_rows()
+        for row in rows:
+            row[12] = ""
+        plan = prepare_sample_import(self.upload(rows), self.user)
+
+        result = execute_sample_import(plan.payload, self.user)
+
+        composition = result.samples[0].compositions.get(group=self.group)
+        self.assertIsNone(composition.fractions_of)
+
+    def test_execute_reconciles_default_group_basis(self):
+        rows = self.valid_rows()
+        default_group = MaterialComponentGroup.objects.default()
+        default_group.owner = self.user
+        default_group.publication_status = "published"
+        default_group.save(update_fields=["owner", "publication_status"])
+        for row in rows:
+            row[8] = default_group.name
+        plan = prepare_sample_import(self.upload(rows), self.user)
+
+        result = execute_sample_import(plan.payload, self.user)
+
+        composition = result.samples[0].compositions.get(group=default_group)
+        self.assertEqual(composition.fractions_of, self.dry_matter)
+
 
 class SampleImportViewTestCase(SampleImportPreparationTestCase):
     def setUp(self):
         self.client.force_login(self.user)
+
+    def confirm_data(self):
+        return {
+            "action": "confirm",
+            "preview_id": self.client.session["materials_sample_import_preview"][
+                "preview_id"
+            ],
+        }
 
     def test_preview_renders_summary_without_writing_samples(self):
         response = self.client.post(
@@ -369,7 +581,7 @@ class SampleImportViewTestCase(SampleImportPreparationTestCase):
             {"action": "preview", "file": self.upload(self.valid_rows())},
         )
 
-        response = self.client.post(reverse("sample-import"), {"action": "confirm"})
+        response = self.client.post(reverse("sample-import"), self.confirm_data())
 
         self.assertEqual(response.status_code, 302)
         sample = Sample.objects.get(owner=self.user, name="Sample A")
@@ -423,7 +635,7 @@ class SampleImportViewTestCase(SampleImportPreparationTestCase):
         )
         self.user.user_permissions.remove(change_sample)
 
-        response = self.client.post(reverse("sample-import"), {"action": "confirm"})
+        response = self.client.post(reverse("sample-import"), self.confirm_data())
 
         self.assertEqual(response.status_code, 403)
         self.assertFalse(Sample.objects.filter(name="Sample A").exists())
@@ -440,7 +652,7 @@ class SampleImportViewTestCase(SampleImportPreparationTestCase):
         )
         self.zinc.delete()
 
-        response = self.client.post(reverse("sample-import"), {"action": "confirm"})
+        response = self.client.post(reverse("sample-import"), self.confirm_data())
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(
@@ -456,7 +668,7 @@ class SampleImportViewTestCase(SampleImportPreparationTestCase):
             MaterialCategory.objects.get(name=get_sample_substrate_category_name())
         )
 
-        response = self.client.post(reverse("sample-import"), {"action": "confirm"})
+        response = self.client.post(reverse("sample-import"), self.confirm_data())
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(Sample.objects.filter(name="Sample A").exists())
@@ -489,10 +701,73 @@ class SampleImportViewTestCase(SampleImportPreparationTestCase):
         )
         series.temporal_distributions.remove(distribution)
 
-        response = self.client.post(reverse("sample-import"), {"action": "confirm"})
+        response = self.client.post(reverse("sample-import"), self.confirm_data())
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(Sample.objects.filter(name="Sample A").exists())
+
+    def test_preview_displays_measurement_sources(self):
+        Source.objects.create(
+            owner=self.user,
+            citation_key="MEAS-1",
+            title="Measurement-only source",
+            publication_status="published",
+        )
+        rows = self.valid_rows()
+        for row in rows:
+            row[16] = "MEAS-1"
+
+        response = self.client.post(
+            reverse("sample-import"),
+            {"action": "preview", "file": self.upload(rows)},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "MEAS-1")
+
+    def test_confirm_rejects_stale_preview_identifier(self):
+        self.client.post(
+            reverse("sample-import"),
+            {"action": "preview", "file": self.upload(self.valid_rows())},
+        )
+        first_preview_id = self.client.session["materials_sample_import_preview"][
+            "preview_id"
+        ]
+        rows = self.valid_rows()
+        for row in rows:
+            row[0] = "Sample B"
+        self.client.post(
+            reverse("sample-import"),
+            {"action": "preview", "file": self.upload(rows)},
+        )
+
+        response = self.client.post(
+            reverse("sample-import"),
+            {"action": "confirm", "preview_id": first_preview_id},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(
+            Sample.objects.filter(name__in=["Sample A", "Sample B"]).exists()
+        )
+
+    def test_confirm_rejects_already_claimed_preview(self):
+        self.client.post(
+            reverse("sample-import"),
+            {"action": "preview", "file": self.upload(self.valid_rows())},
+        )
+        data = self.confirm_data()
+        cache.add(
+            f"materials-sample-import-claim:{self.user.pk}:{data['preview_id']}",
+            "claimed",
+            timeout=60,
+        )
+
+        response = self.client.post(reverse("sample-import"), data)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Sample.objects.filter(name="Sample A").exists())
+        self.assertContains(response, "already been submitted")
 
     def test_template_download_uses_strict_header(self):
         response = self.client.get(reverse("sample-import-template"))
