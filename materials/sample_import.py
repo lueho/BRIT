@@ -24,6 +24,7 @@ from openpyxl import load_workbook
 
 from bibliography.models import Source
 from distributions.models import Timestep
+from utils.object_management.models import get_default_owner
 from utils.object_management.permissions import filter_queryset_for_user
 from utils.object_management.services import (
     authorize_create,
@@ -123,10 +124,82 @@ def _issue(issues, row_number, field, message):
     )
 
 
-def _number_format_includes_time(number_format):
+def _split_number_format_sections(number_format):
+    sections = []
+    current = []
+    quoted = False
+    bracket_depth = 0
+    escaped = False
+    for character in str(number_format):
+        if escaped:
+            current.append(character)
+            escaped = False
+        elif character == "\\":
+            current.append(character)
+            escaped = True
+        elif character == '"':
+            current.append(character)
+            quoted = not quoted
+        elif character == "[" and not quoted:
+            bracket_depth += 1
+            current.append(character)
+        elif character == "]" and not quoted and bracket_depth:
+            bracket_depth -= 1
+            current.append(character)
+        elif character == ";" and not quoted and not bracket_depth:
+            sections.append("".join(current))
+            current = []
+        else:
+            current.append(character)
+    sections.append("".join(current))
+    return sections
+
+
+def _excel_serial(value):
+    epoch = datetime(1899, 12, 30)
+    return (value.replace(tzinfo=None) - epoch).total_seconds() / 86400
+
+
+def _format_condition_matches(section, number):
+    match = re.search(r"\[(<=|>=|<>|=|<|>)\s*(-?[0-9]+(?:\.[0-9]+)?)\]", section)
+    if match is None:
+        return None
+    operator, raw_threshold = match.groups()
+    threshold = float(raw_threshold)
+    return {
+        "<": number < threshold,
+        "<=": number <= threshold,
+        ">": number > threshold,
+        ">=": number >= threshold,
+        "=": number == threshold,
+        "<>": number != threshold,
+    }[operator]
+
+
+def _active_number_format_section(number_format, value):
+    sections = _split_number_format_sections(number_format)
+    number = _excel_serial(value)
+    if any(
+        _format_condition_matches(section, number) is not None for section in sections
+    ):
+        for section in sections:
+            matches = _format_condition_matches(section, number)
+            if matches is None or matches:
+                return section
+        return sections[-1]
+    if number < 0 and len(sections) > 1:
+        return sections[1]
+    if number == 0 and len(sections) > 2:
+        return sections[2]
+    return sections[0]
+
+
+def _number_format_includes_time(number_format, value):
     if not number_format:
         return False
-    normalized = re.sub(r'"[^"]*"', "", str(number_format).lower())
+    section = _active_number_format_section(number_format, value)
+    normalized = re.sub(r'"[^"]*"', "", section.lower())
+    normalized = re.sub(r"\\.", "", normalized)
     normalized = re.sub(r"\[[^\]]*\]", "", normalized)
     return bool(re.search(r"[hs]", normalized))
 
@@ -136,7 +209,7 @@ def _text_cell(value, number_format=None):
         return ""
     if isinstance(value, datetime):
         if value.time() == time(0, 0) and not _number_format_includes_time(
-            number_format
+            number_format, value
         ):
             return value.date().isoformat()
         return value.replace(tzinfo=None).isoformat(sep=" ")
@@ -283,24 +356,16 @@ def parse_sample_import_file(uploaded_file):
                         )
                     ]
                 )
-            if sheet.max_row and sheet.max_row > SAMPLE_IMPORT_MAX_ROWS + 1:
-                raise SampleImportValidationError(
-                    [
-                        SampleImportIssue(
-                            field="file",
-                            message=(
-                                f"The file contains more than {SAMPLE_IMPORT_MAX_ROWS} "
-                                "measurement rows."
-                            ),
-                        )
-                    ]
-                )
             matrix = []
+            measurement_row_count = 0
             for row_number, row in enumerate(
                 sheet.iter_rows(values_only=False, max_col=len(SAMPLE_IMPORT_COLUMNS)),
                 start=1,
             ):
-                if row_number > SAMPLE_IMPORT_MAX_ROWS + 1:
+                cells = [_text_cell(cell.value, cell.number_format) for cell in row]
+                if row_number > 1 and any(cells):
+                    measurement_row_count += 1
+                if measurement_row_count > SAMPLE_IMPORT_MAX_ROWS:
                     raise SampleImportValidationError(
                         [
                             SampleImportIssue(
@@ -312,9 +377,7 @@ def parse_sample_import_file(uploaded_file):
                             )
                         ]
                     )
-                matrix.append(
-                    [_text_cell(cell.value, cell.number_format) for cell in row]
-                )
+                matrix.append(cells)
         except SampleImportValidationError:
             raise
         except Exception as exc:
@@ -961,7 +1024,9 @@ def _parse_payload_datetime(value):
 def _measurement_fractions_of(measurement_rows):
     """Choose the composition basis using the same rule as the sample UI."""
     other_name = getattr(settings, "DEFAULT_OTHER_MATERIAL_NAME", "Other")
-    other_component = MaterialComponent.objects.filter(name=other_name).first()
+    other_component = MaterialComponent.objects.filter(
+        name=other_name, owner=get_default_owner()
+    ).first()
     other_id = other_component.pk if other_component is not None else None
     basis_ids = set()
     for row in measurement_rows:
@@ -1082,6 +1147,22 @@ def execute_sample_import(payload, user):
     measurement_count = 0
     with transaction.atomic():
         actor = authorize_create(user, Sample)
+        series_ids = sorted(
+            {
+                sample_data["series_id"]
+                for sample_data in payload.get("samples") or []
+                if sample_data.get("series_id") is not None
+            }
+        )
+        locked_series = {}
+        for series_id in series_ids:
+            series = (
+                SampleSeries._base_manager.select_for_update()
+                .filter(pk=series_id)
+                .first()
+            )
+            if series is not None:
+                locked_series[series_id] = series
         for sample_data in payload.get("samples") or []:
             measurements = sample_data.get("measurements") or []
             first_row_number = (
@@ -1106,9 +1187,7 @@ def execute_sample_import(payload, user):
                     row_number=first_row_number,
                     field="series",
                 )
-                series = SampleSeries._base_manager.select_for_update().get(
-                    pk=series.pk
-                )
+                series = locked_series.get(series.pk, series)
             timestep = None
             if sample_data.get("timestep_id") is not None:
                 timestep = _required_object(
@@ -1204,14 +1283,12 @@ def execute_sample_import(payload, user):
                         group=group,
                         fractions_of=fractions_of,
                     )
-                    composition._skip_default_fractions_of = fractions_of is None
                     composition.save()
                     validate_created_parent(composition, parent=sample)
                 elif composition.fractions_of_id != (
                     fractions_of.pk if fractions_of is not None else None
                 ):
                     composition.fractions_of = fractions_of
-                    composition._skip_default_fractions_of = fractions_of is None
                     composition.save(update_fields=["fractions_of"])
 
             record_creation(actor, sample)

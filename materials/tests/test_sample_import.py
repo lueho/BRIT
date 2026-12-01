@@ -18,6 +18,7 @@ from bibliography.models import Source
 from distributions.models import TemporalDistribution, Timestep
 from materials.models import (
     AnalyticalMethod,
+    Composition,
     Material,
     MaterialCategory,
     MaterialComponent,
@@ -338,6 +339,14 @@ class SampleImportPreparationTestCase(TestCase):
         self.assertEqual(plan.payload["samples"][0]["datetime_precision"], "time")
         self.assertIn("T00:00:00", plan.payload["samples"][0]["sampling_datetime"])
 
+    def test_prepare_evaluates_conditional_xlsx_format_section(self):
+        plan = prepare_sample_import(
+            self.workbook_upload([self.valid_rows()[0]], "[<1]h:mm;yyyy-mm-dd"),
+            self.user,
+        )
+
+        self.assertEqual(plan.payload["samples"][0]["datetime_precision"], "date")
+
     def test_prepare_keeps_date_only_xlsx_midnight_as_date_precision(self):
         plan = prepare_sample_import(
             self.workbook_upload([self.valid_rows()[0]], "yyyy-mm-dd"), self.user
@@ -380,6 +389,15 @@ class SampleImportPreparationTestCase(TestCase):
 
         rows_from_matrix.assert_not_called()
         self.assertTrue(any(issue.field == "file" for issue in raised.exception.issues))
+
+    def test_xlsx_blank_rows_do_not_count_toward_measurement_row_limit(self):
+        rows = [self.valid_rows()[0], [""] * len(SAMPLE_IMPORT_COLUMNS)]
+        upload = self.workbook_upload(rows)
+
+        with patch("materials.sample_import.SAMPLE_IMPORT_MAX_ROWS", 1):
+            plan = prepare_sample_import(upload, self.user)
+
+        self.assertEqual(plan.measurement_count, 1)
 
     def test_prepare_accepts_same_sample_sources_in_different_order(self):
         second = Source.objects.create(
@@ -533,6 +551,24 @@ class SampleImportExecutionTestCase(SampleImportPreparationTestCase):
 
         composition = result.samples[0].compositions.get(group=self.group)
         self.assertIsNone(composition.fractions_of)
+
+    def test_blank_basis_survives_reload_update_and_sample_duplication(self):
+        rows = self.valid_rows()
+        for row in rows:
+            row[12] = ""
+        plan = prepare_sample_import(self.upload(rows), self.user)
+        result = execute_sample_import(plan.payload, self.user)
+        sample = result.samples[0]
+
+        composition = Composition.objects.get(sample=sample, group=self.group)
+        composition.order = 91
+        composition.save()
+        composition.refresh_from_db()
+        self.assertIsNone(composition.fractions_of)
+
+        duplicate = sample.duplicate(self.user)
+        duplicate_composition = duplicate.compositions.get(group=self.group)
+        self.assertIsNone(duplicate_composition.fractions_of)
 
     def test_execute_reconciles_default_group_basis(self):
         rows = self.valid_rows()

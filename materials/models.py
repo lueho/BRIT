@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.db import connection, models, transaction
 from django.db.models import Case, F, Max, Q, When
 from django.db.models.functions import Lower
-from django.db.models.signals import post_save, pre_save
+from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.utils import dateformat, timezone
 
@@ -1662,14 +1662,6 @@ class ComponentMeasurement(
 
     def __str__(self):
         return f"Raw measurement of {self.component.name} for sample {self.sample.name}"
-
-
-@receiver(pre_save, sender=Composition)
-def set_default_material(sender, instance, **kwargs):
-    if instance.fractions_of is None and not getattr(
-        instance, "_skip_default_fractions_of", False
-    ):
-        instance.fractions_of = MaterialComponent.objects.default()
 
 
 @receiver(post_save, sender=Composition)
