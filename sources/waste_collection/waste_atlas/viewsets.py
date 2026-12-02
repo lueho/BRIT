@@ -2867,15 +2867,15 @@ class BiowasteCollectionAmountViewSet(WasteAtlasViewSet):
 
 # The published Abfallatlas 2022 figures average the raw ``specific waste
 # collected`` values of 2020 and 2021 on the collections registered for
-# 2022.  Unlike the regular amount maps, no other collection versions are
-# consulted and derived values are excluded.
-ABFALLATLAS_2022_COLLECTION_YEAR = 2022
+# 2022-12-31.  Unlike the regular amount maps, no other collection versions
+# are consulted and derived values are excluded.
+ABFALLATLAS_2022_VALID_FROM = date(2022, 12, 31)
 ABFALLATLAS_2022_VALUE_YEARS = (2020, 2021)
 
 
 def _get_value_window_amount(
     country,
-    collection_year,
+    valid_from,
     value_years,
     waste_categories,
     nuts_prefixes=(),
@@ -2883,19 +2883,22 @@ def _get_value_window_amount(
 ):
     """Return per-catchment amount as the mean over a fixed year window.
 
-    The mean is taken over all ``specific waste collected`` CPV rows with
-    ``year`` in *value_years* attached to the catchment's *collection_year*
-    collections themselves, excluding derived values and zero rows —
-    like SQL ``AVG``, not per year first.  When no CPV row exists, the
-    mean of ACPV ``average`` rows in the same window is used instead;
-    derived ACPVs are excluded — the reproduced publication predates
-    the derived-aggregate backfill.
+    Only collections whose ``valid_from`` equals *valid_from* are
+    selected — the same exact-date filter as the published SQL, not the
+    whole year.  The mean is taken over all ``specific waste collected``
+    CPV rows with ``year`` in *value_years* attached to those collections
+    themselves, excluding derived values and zero rows — like SQL ``AVG``,
+    not per year first.  When no CPV row exists, the mean of ACPV
+    ``average`` rows in the same window is used instead; derived ACPVs
+    are excluded — the reproduced publication predates the
+    derived-aggregate backfill.
     """
     best = _select_primary_collections(
         country,
-        collection_year,
+        valid_from.year,
         waste_categories,
         nuts_prefixes,
+        extra_filters={"valid_from": valid_from},
         user=user,
     )
     catchment_ids = list(best.keys())
@@ -2976,7 +2979,7 @@ class _Abfallatlas2022AmountViewSet(WasteAtlasViewSet):
         nuts_prefixes = _parse_nuts_prefixes(request)
         data = _get_value_window_amount(
             country,
-            ABFALLATLAS_2022_COLLECTION_YEAR,
+            ABFALLATLAS_2022_VALID_FROM,
             ABFALLATLAS_2022_VALUE_YEARS,
             self.waste_categories,
             nuts_prefixes,

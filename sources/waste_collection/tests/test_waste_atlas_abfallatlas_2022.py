@@ -74,6 +74,7 @@ class Abfallatlas2022AmountViewSetTests(APITestCase):
         cls.catchment_no_collection = cls._make_catchment("AA22 No Collection")
         cls.catchment_residual = cls._make_catchment("AA22 Residual")
         cls.catchment_private = cls._make_catchment("AA22 Private")
+        cls.catchment_jan1 = cls._make_catchment("AA22 Jan 1")
 
         mean_col = cls._collection(cls.catchment_mean)
         cls._cpv(mean_col, 2020, 100.0)
@@ -114,6 +115,10 @@ class Abfallatlas2022AmountViewSetTests(APITestCase):
         cls._cpv(residual_col, 2020, 300.0)
         cls._cpv(residual_col, 2021, 320.0)
 
+        jan1_col = cls._collection(cls.catchment_jan1, valid_from=date(2022, 1, 1))
+        cls._cpv(jan1_col, 2020, 100.0)
+        cls._cpv(jan1_col, 2021, 120.0)
+
         private_col = cls._collection(cls.catchment_private)
         cls._cpv(
             private_col,
@@ -149,13 +154,14 @@ class Abfallatlas2022AmountViewSetTests(APITestCase):
         collection_system=None,
         waste_category=None,
         year=2022,
+        valid_from=None,
     ):
         return Collection.objects.create(
             name=f"{catchment.name}-{year}",
             catchment=catchment,
             waste_category=waste_category or cls.biowaste,
             collection_system=collection_system or cls.d2d,
-            valid_from=date(year, 1, 1),
+            valid_from=valid_from or date(year, 12, 31),
             publication_status=UserCreatedObject.STATUS_PUBLISHED,
         )
 
@@ -246,6 +252,10 @@ class Abfallatlas2022AmountViewSetTests(APITestCase):
         rows = self._rows(RESIDUAL_ENDPOINT)
         self.assertEqual(rows[self.catchment_residual.id]["amount"], 310.0)
         self.assertNotIn(self.catchment_mean.id, rows)
+
+    def test_a_collection_not_dated_31_december_is_absent(self):
+        """The published SQL selects exactly the 2022-12-31 collections."""
+        self.assertNotIn(self.catchment_jan1.id, self._rows(BIO_ENDPOINT))
 
     def test_the_year_param_does_not_change_the_collection_year(self):
         rows = self._rows(BIO_ENDPOINT, year=2024)
