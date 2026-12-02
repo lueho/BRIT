@@ -627,6 +627,20 @@ class SampleImportViewTestCase(SampleImportPreparationTestCase):
             ],
         }
 
+    def test_upload_form_explains_reference_rules(self):
+        response = self.client.get(reverse("sample-import"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Required reference records")
+        self.assertContains(response, "citation key")
+        self.assertContains(response, "component group")
+        self.assertContains(response, "basis component")
+        self.assertContains(response, "weight-fraction unit")
+        content = " ".join(response.content.decode().split())
+        self.assertIn(
+            "timestep's distribution must be attached to the selected series", content
+        )
+
     def test_preview_renders_summary_without_writing_samples(self):
         response = self.client.post(
             reverse("sample-import"),
