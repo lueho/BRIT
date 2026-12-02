@@ -6417,6 +6417,7 @@ class WasteAtlasTemporalCatchmentGeometryTests(APITestCase):
                 "collector_geojson",
                 "collection_change_geojson",
                 "collector_change_geojson",
+                "abfallatlas_2022_geojson",
             ),
             atlas_viewsets.ResidualCollectionAmountViewSet: ("acpv_outline_geojson",),
             atlas_viewsets.BiowasteCollectionAmountViewSet: ("acpv_outline_geojson",),
@@ -6436,6 +6437,22 @@ class WasteAtlasTemporalCatchmentGeometryTests(APITestCase):
                             for throttle in throttles
                         )
                     )
+
+    def test_every_geojson_route_is_in_the_geojson_action_set(self):
+        """Every routed geojson action must be covered by _GEOJSON_ACTIONS."""
+        for obj in vars(atlas_viewsets).values():
+            if not (
+                isinstance(obj, type)
+                and issubclass(obj, atlas_viewsets.GeoJSONAnonThrottleMixin)
+                and hasattr(obj, "get_extra_actions")
+            ):
+                continue
+            for action in obj.get_extra_actions():
+                url_path = getattr(action, "url_path", None) or action.__name__
+                if not url_path.endswith("geojson"):
+                    continue
+                with self.subTest(viewset=obj.__name__, action=action.__name__):
+                    self.assertIn(action.__name__, atlas_viewsets._GEOJSON_ACTIONS)
 
     def test_non_geojson_action_keeps_the_plain_atlas_scope(self):
         viewset = atlas_viewsets.ResidualCollectionAmountViewSet()

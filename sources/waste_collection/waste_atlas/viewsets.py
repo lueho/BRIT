@@ -297,6 +297,7 @@ _GEOJSON_ACTIONS = frozenset(
         "collection_change_geojson",
         "collector_change_geojson",
         "acpv_outline_geojson",
+        "abfallatlas_2022_geojson",
     }
 )
 
