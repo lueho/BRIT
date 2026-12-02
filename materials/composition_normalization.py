@@ -13,6 +13,27 @@ WARNING_SHARES_SCALED_TO_100 = "shares_scaled_to_100"
 WARNING_LEGACY_OTHER_IGNORED = "legacy_other_measurements_ignored"
 
 
+def _significant_decimal_text(value, digits=2):
+    value = Decimal(value)
+    if value == 0:
+        return "0"
+    quantum = Decimal("1").scaleb(value.adjusted() - digits + 1)
+    return format(value.quantize(quantum), "f")
+
+
+def _format_share_percent(percent):
+    """Format small and complementary shares without rounding them to zero or 100."""
+    percent = Decimal(percent)
+    rounded = round(percent, 1)
+    if (rounded != 0 and rounded != 100) or percent in (0, 100):
+        return str(rounded)
+    if rounded == 0:
+        return _significant_decimal_text(percent)
+    gap_text = _significant_decimal_text(Decimal("100") - percent)
+    decimal_places = len(gap_text.partition(".")[2])
+    return f"{percent:.{decimal_places}f}"
+
+
 def get_sample_composition_settings_by_group(sample):
     composition_settings_by_group = {}
     queryset = sample.compositions.select_related("group", "fractions_of")
@@ -342,7 +363,7 @@ def _build_raw_derived_group_composition(
                 "component_name": component.name,
                 "average": float(component_percent / Decimal("100")),
                 "standard_deviation": None,
-                "as_percentage": f"{round(component_percent, 1)}{display_unit}",
+                "as_percentage": f"{_format_share_percent(component_percent)}{display_unit}",
             }
         )
 
@@ -367,7 +388,9 @@ def _build_raw_derived_group_composition(
                 Decimal(str(share["average"])) * Decimal("100") / total_percent * 100
             )
             share["average"] = float(scaled_percent / Decimal("100"))
-            share["as_percentage"] = f"{round(scaled_percent, 1)}{display_unit}"
+            share["as_percentage"] = (
+                f"{_format_share_percent(scaled_percent)}{display_unit}"
+            )
         warning_codes.append(WARNING_SHARES_SCALED_TO_100)
     elif total_percent < Decimal("100"):
         other_gap = Decimal("100") - total_percent
@@ -377,7 +400,7 @@ def _build_raw_derived_group_composition(
                 "component_name": other_component.name,
                 "average": float(other_gap / Decimal("100")),
                 "standard_deviation": None,
-                "as_percentage": f"{round(other_gap, 1)}{display_unit}",
+                "as_percentage": f"{_format_share_percent(other_gap)}{display_unit}",
             }
         )
         warning_codes.append(WARNING_REMAINING_FRACTION_ASSIGNED_TO_OTHER)

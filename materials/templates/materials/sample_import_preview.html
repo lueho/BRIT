@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+
+{% block title %}BRIT | Confirm sample import{% endblock title %}
+
+{% block content %}
+  <div class="row justify-content-center">
+    <div class="col-12 col-xl-10">
+      <div class="card shadow">
+        <div class="card-header bg-body-tertiary py-3">
+          <h1 class="h5 mb-0">Confirm import</h1>
+        </div>
+        <div class="card-body">
+          <p>
+            <strong>{{ plan.file_name }}</strong> contains
+            <strong>{{ plan.sample_count }} sample{{ plan.sample_count|pluralize }}</strong> and
+            <strong>{{ plan.measurement_count }} measurement{{ plan.measurement_count|pluralize }}</strong>.
+            No records have been written yet. Confirming writes all rows atomically as private records.
+          </p>
+
+          <h2 class="h6 mt-4">Samples</h2>
+          <div class="table-responsive">
+            <table class="table table-sm align-middle">
+              <thead>
+                <tr>
+                  <th>Sample</th>
+                  <th>Material</th>
+                  <th>Series / timestep</th>
+                  <th>Sampling date</th>
+                  <th>Measurements</th>
+                  <th>Sources</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for sample in plan.payload.samples %}
+                  <tr>
+                    <td>
+                      <strong>{{ sample.name }}</strong>
+                      {% if sample.location %}<br><span class="text-muted small">{{ sample.location }}</span>{% endif %}
+                    </td>
+                    <td>{{ sample.material_label }}</td>
+                    <td>
+                      {% if sample.series_label %}
+                        {{ sample.series_label }}{% if sample.timestep_label %} / {{ sample.timestep_label }}{% endif %}
+                      {% else %}
+                        <span class="text-muted">Standalone</span>
+                      {% endif %}
+                    </td>
+                    <td>{{ sample.sampling_datetime|default:"—" }}</td>
+                    <td>{{ sample.measurements|length }}</td>
+                    <td>{{ sample.source_labels|join:", "|default:"—" }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+
+          <h2 class="h6 mt-4">Measurements</h2>
+          <div class="table-responsive">
+            <table class="table table-sm align-middle">
+              <thead>
+                <tr>
+                  <th>Row</th>
+                  <th>Sample</th>
+                  <th>Group</th>
+                  <th>Component</th>
+                  <th>Value</th>
+                  <th>Basis</th>
+                  <th>Method</th>
+                  <th>Sources</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for sample in plan.payload.samples %}
+                  {% for measurement in sample.measurements %}
+                    <tr>
+                      <td>{{ measurement.row_number }}</td>
+                      <td>{{ sample.name }}</td>
+                      <td>{{ measurement.group_label }}</td>
+                      <td>{{ measurement.component_label }}</td>
+                      <td>
+                        {{ measurement.average }} {{ measurement.unit_label }}
+                        {% if measurement.standard_deviation %}± {{ measurement.standard_deviation }}{% endif %}
+                        {% if measurement.sample_size %}(n={{ measurement.sample_size }}){% endif %}
+                      </td>
+                      <td>{{ measurement.basis_component_label|default:"—" }}</td>
+                      <td>{{ measurement.analytical_method_label|default:"—" }}</td>
+                      <td>{{ measurement.source_labels|join:", "|default:"—" }}</td>
+                    </tr>
+                  {% endfor %}
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+
+          <form method="post" action="{% url 'sample-import' %}" class="mt-4">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="confirm">
+            <input type="hidden" name="preview_id" value="{{ preview_id }}">
+            <button type="submit" class="btn btn-primary">Confirm import</button>
+            <a class="btn btn-outline-secondary ms-2" href="{% url 'sample-import' %}">Back to upload</a>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+{% endblock content %}

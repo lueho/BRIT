@@ -6,6 +6,7 @@ from django.forms import (
     CharField,
     DateTimeField,
     DateTimeInput,
+    FileField,
     ModelChoiceField,
     ModelForm,
     TextInput,
@@ -28,6 +29,7 @@ from utils.forms import (
     ModalModelFormMixin,
     QuerysetTomSelectModelChoiceField,
     QuerysetTomSelectModelMultipleChoiceField,
+    SimpleForm,
     SimpleModelForm,
     SourcesFieldMixin,
     UserCreatedObjectFormMixin,
@@ -58,6 +60,13 @@ from .models import (
     SampleSeries,
     get_or_create_sample_substrate_category,
 )
+
+
+class SampleImportUploadForm(SimpleForm):
+    file = FileField(
+        label="Sample import file",
+        help_text="Upload the strict BRIT sample import template as .tsv or .xlsx.",
+    )
 
 
 class MaterialCategoryModelForm(SimpleModelForm):
@@ -1049,7 +1058,20 @@ SAMPLE_SECTIONS = {
 }
 
 
-class CompositionModelForm(UserCreatedObjectFormMixin, SimpleModelForm):
+class CompositionDefaultBasisMixin:
+    def save(self, commit=True):
+        instance = super().save(commit=False)
+        if instance.fractions_of is None and instance.pk is None:
+            instance.fractions_of = MaterialComponent.objects.default()
+        if commit:
+            instance.save()
+            self.save_m2m()
+        return instance
+
+
+class CompositionModelForm(
+    CompositionDefaultBasisMixin, UserCreatedObjectFormMixin, SimpleModelForm
+):
     class Meta:
         model = Composition
         fields = ("group", "sample", "fractions_of")
@@ -1059,7 +1081,9 @@ class CompositionModalModelForm(ModalModelFormMixin, CompositionModelForm):
     pass
 
 
-class SampleAddCompositionForm(UserCreatedObjectFormMixin, SimpleModelForm):
+class SampleAddCompositionForm(
+    CompositionDefaultBasisMixin, UserCreatedObjectFormMixin, SimpleModelForm
+):
     sample = ModelChoiceField(queryset=Sample.objects.none())
 
     class Meta:

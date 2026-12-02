@@ -23,6 +23,7 @@ from ..forms import (
     ComponentGroupModelForm,
     ComponentMeasurementModelForm,
     ComponentModelForm,
+    CompositionModelForm,
     MaterialModelForm,
     MaterialPropertyModelForm,
     MaterialPropertyValueModelForm,
@@ -104,6 +105,42 @@ class AddComponentGroupModalModelFormTestCase(TestCase):
                 id=MaterialComponent.objects.default().id
             ).order_by("id"),
         )
+
+
+class CompositionModelFormTestCase(TestCase):
+    def test_blank_basis_defaults_on_create_but_not_on_update(self):
+        owner = User.objects.create(username="composition-form-owner")
+        material = Material.objects.create(
+            owner=owner, name="Composition Form Material"
+        )
+        sample = Sample.objects.create(
+            owner=owner,
+            name="Composition Form Sample",
+            material=material,
+            standalone=True,
+            publication_status="published",
+        )
+        group = MaterialComponentGroup.objects.create(
+            owner=owner,
+            name="Composition Form Group",
+            publication_status="published",
+        )
+        data = {"sample": sample.pk, "group": group.pk, "fractions_of": ""}
+
+        form = CompositionModelForm(data=data)
+
+        self.assertTrue(form.is_valid(), form.errors)
+        form.instance.owner = owner
+        composition = form.save()
+        self.assertEqual(composition.fractions_of, MaterialComponent.objects.default())
+
+        composition.fractions_of = None
+        composition.save(update_fields=["fractions_of"])
+        update = CompositionModelForm(data=data, instance=composition)
+        self.assertTrue(update.is_valid(), update.errors)
+        update.instance.owner = owner
+        updated = update.save()
+        self.assertIsNone(updated.fractions_of)
 
 
 class MaterialModelFormTestCase(TestCase):
