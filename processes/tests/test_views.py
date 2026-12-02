@@ -10,6 +10,8 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
+from django.contrib.messages import constants as message_levels
+from django.contrib.messages import get_messages
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import TestCase
@@ -1940,6 +1942,248 @@ class ProcessFilterUrlTestCase(TestCase):
             {"scope": "published", "name": "compost"},
         )
         self.assertEqual(response.status_code, 200)
+
+
+class ProcessSubmitForReviewWarningTestCase(TestCase):
+    def setUp(self):
+        self.owner = get_user_model().objects.create_user(
+            username="process-submit-owner"
+        )
+        self.process = Process.objects.create(
+            owner=self.owner,
+            name="Process with independent references",
+            publication_status="private",
+        )
+
+    def _submit_process(self, follow=False):
+        url = reverse(
+            "object_management:submit_for_review",
+            kwargs={
+                "content_type_id": ContentType.objects.get_for_model(Process).pk,
+                "object_id": self.process.pk,
+            },
+        )
+        self.client.force_login(self.owner)
+        return self.client.post(url, follow=follow)
+
+    def _warnings(self, response):
+        return [
+            str(message)
+            for message in get_messages(response.wsgi_request)
+            if message.level == message_levels.WARNING
+        ]
+
+    def _link(self, obj):
+        return f'<a href="{obj.get_absolute_url()}">{obj}</a>'
+
+    def test_submit_warns_about_private_linked_authors_sources_and_materials(self):
+        private_author = Author.objects.create(
+            owner=self.owner,
+            first_names="Ada",
+            last_names="Lovelace",
+            publication_status="private",
+        )
+        published_author = Author.objects.create(
+            owner=self.owner,
+            first_names="Grace",
+            last_names="Hopper",
+            publication_status="published",
+        )
+        private_source = Source.objects.create(
+            owner=self.owner,
+            title="Private process evidence",
+            publication_status="private",
+        )
+        published_source = Source.objects.create(
+            owner=self.owner,
+            title="Published process evidence",
+            publication_status="published",
+        )
+        private_material = Material.objects.create(
+            owner=self.owner,
+            name="Private feedstock",
+            publication_status="private",
+        )
+        published_material = Material.objects.create(
+            owner=self.owner,
+            name="Published feedstock",
+            publication_status="published",
+        )
+        ProcessAuthor.objects.create(
+            process=self.process, author=private_author, position=1
+        )
+        ProcessAuthor.objects.create(
+            process=self.process, author=published_author, position=2
+        )
+        ProcessSource.objects.create(
+            process=self.process, source=private_source, order=1
+        )
+        ProcessSource.objects.create(
+            process=self.process, source=published_source, order=2
+        )
+        ProcessMaterial.objects.create(
+            process=self.process,
+            material=private_material,
+            role=ProcessMaterial.Role.INPUT,
+            order=1,
+        )
+        ProcessMaterial.objects.create(
+            process=self.process,
+            material=published_material,
+            role=ProcessMaterial.Role.OUTPUT,
+            order=2,
+        )
+
+        response = self._submit_process()
+
+        self.assertEqual(response.status_code, 302)
+        self.process.refresh_from_db()
+        self.assertEqual(self.process.publication_status, "review")
+        for obj in (private_author, private_source, private_material):
+            obj.refresh_from_db()
+            self.assertEqual(obj.publication_status, "private")
+        self.assertEqual(
+            self._warnings(response),
+            [
+                "1 linked author is private and was not submitted for review "
+                f"automatically: {self._link(private_author)}. "
+                "1 linked source is private and was not submitted for review "
+                f"automatically: {self._link(private_source)}. "
+                "1 linked material is private and was not submitted for review "
+                f"automatically: {self._link(private_material)}. "
+                "Submit them separately if they should be reviewed."
+            ],
+        )
+
+    def test_submit_warning_excludes_private_references_not_visible_to_actor(self):
+        visible_author = Author.objects.create(
+            owner=self.owner,
+            first_names="Ada",
+            last_names="Lovelace",
+            publication_status="private",
+        )
+        other_owner = get_user_model().objects.create_user(
+            username="other-process-reference-owner"
+        )
+        hidden_author = Author.objects.create(
+            owner=other_owner,
+            first_names="Hidden",
+            last_names="Author",
+            publication_status="private",
+        )
+        hidden_source = Source.objects.create(
+            owner=other_owner,
+            title="Hidden source",
+            publication_status="private",
+        )
+        hidden_material = Material.objects.create(
+            owner=other_owner,
+            name="Hidden material",
+            publication_status="private",
+        )
+        for position, author in enumerate((visible_author, hidden_author), 1):
+            ProcessAuthor.objects.create(
+                process=self.process, author=author, position=position
+            )
+        ProcessSource.objects.create(process=self.process, source=hidden_source)
+        ProcessMaterial.objects.create(
+            process=self.process,
+            material=hidden_material,
+            role=ProcessMaterial.Role.INPUT,
+        )
+
+        response = self._submit_process()
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            self._warnings(response),
+            [
+                "1 linked author is private and was not submitted for review "
+                f"automatically: {self._link(visible_author)}. "
+                "Submit it separately if it should be reviewed."
+            ],
+        )
+
+    def test_submit_warning_escapes_linked_reference_names(self):
+        author = Author.objects.create(
+            owner=self.owner,
+            first_names="<b>Ada</b>",
+            last_names="<script>alert(1)</script>",
+            publication_status="private",
+        )
+        source = Source.objects.create(
+            owner=self.owner,
+            title="<script>source</script>",
+            publication_status="private",
+        )
+        material = Material.objects.create(
+            owner=self.owner,
+            name="<script>material</script>",
+            publication_status="private",
+        )
+        ProcessAuthor.objects.create(process=self.process, author=author)
+        ProcessSource.objects.create(process=self.process, source=source)
+        ProcessMaterial.objects.create(
+            process=self.process,
+            material=material,
+            role=ProcessMaterial.Role.INPUT,
+        )
+
+        response = self._submit_process()
+
+        warning = self._warnings(response)[0]
+        self.assertIn(
+            "&lt;script&gt;alert(1)&lt;/script&gt;, &lt;b&gt;Ada&lt;/b&gt;", warning
+        )
+        self.assertIn("&lt;script&gt;source&lt;/script&gt;", warning)
+        self.assertIn("&lt;script&gt;material&lt;/script&gt;", warning)
+        self.assertNotIn("<script>alert(1)</script>", warning)
+        self.assertNotIn("<script>source</script>", warning)
+        self.assertNotIn("<script>material</script>", warning)
+
+    def test_submit_warning_lists_duplicate_input_output_material_only_once(self):
+        material = Material.objects.create(
+            owner=self.owner,
+            name="Recycled feedstock",
+            publication_status="private",
+        )
+        ProcessMaterial.objects.create(
+            process=self.process,
+            material=material,
+            role=ProcessMaterial.Role.INPUT,
+            order=1,
+        )
+        ProcessMaterial.objects.create(
+            process=self.process,
+            material=material,
+            role=ProcessMaterial.Role.OUTPUT,
+            order=2,
+        )
+
+        response = self._submit_process()
+
+        self.assertEqual(
+            self._warnings(response),
+            [
+                "1 linked material is private and was not submitted for review "
+                f"automatically: {self._link(material)}. "
+                "Submit it separately if it should be reviewed."
+            ],
+        )
+
+    def test_submit_without_private_linked_references_has_no_warning(self):
+        author = Author.objects.create(
+            owner=self.owner,
+            first_names="Grace",
+            last_names="Hopper",
+            publication_status="published",
+        )
+        ProcessAuthor.objects.create(process=self.process, author=author)
+
+        response = self._submit_process()
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self._warnings(response), [])
 
 
 class ProcessAutocompleteViewTestCase(ViewWithPermissionsTestCase):
