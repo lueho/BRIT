@@ -2865,6 +2865,149 @@ class BiowasteCollectionAmountViewSet(WasteAtlasViewSet):
         )
 
 
+# The published Abfallatlas 2022 figures average the raw ``specific waste
+# collected`` values of 2020 and 2021 on the collections registered for
+# 2022.  Unlike the regular amount maps, no other collection versions are
+# consulted and derived values are excluded.
+ABFALLATLAS_2022_COLLECTION_YEAR = 2022
+ABFALLATLAS_2022_VALUE_YEARS = (2020, 2021)
+
+
+def _get_value_window_amount(
+    country,
+    collection_year,
+    value_years,
+    waste_categories,
+    nuts_prefixes=(),
+    user=None,
+):
+    """Return per-catchment amount as the mean over a fixed year window.
+
+    The mean is taken over all ``specific waste collected`` CPV rows with
+    ``year`` in *value_years* attached to the catchment's *collection_year*
+    collections themselves, excluding derived values and zero rows —
+    like SQL ``AVG``, not per year first.  When no CPV row exists, the
+    mean of ACPV ``average`` rows in the same window is used instead;
+    derived ACPVs are excluded — the reproduced publication predates
+    the derived-aggregate backfill.
+    """
+    best = _select_primary_collections(
+        country,
+        collection_year,
+        waste_categories,
+        nuts_prefixes,
+        user=user,
+    )
+    catchment_ids = list(best.keys())
+    col_to_cid = {row["collection_id"]: cid for cid, row in best.items()}
+
+    cfg = get_derived_property_config()
+    amounts: dict[int, float] = {}
+    value_sources: dict[int, str] = {}
+
+    cpv_by_catchment: dict[int, list[float]] = {}
+    cpv_qs = (
+        CollectionPropertyValue.objects.filter(
+            _map_property_value_q(user),
+            collection_id__in=col_to_cid,
+            property_id=cfg.specific_property_id,
+            year__in=value_years,
+            is_derived=False,
+        )
+        .exclude(average=0)
+        .values_list("collection_id", "average")
+    )
+    for col_id, avg in cpv_qs:
+        cpv_by_catchment.setdefault(col_to_cid[col_id], []).append(avg)
+    for cid, values in cpv_by_catchment.items():
+        if values:
+            amounts[cid] = sum(values) / len(values)
+            value_sources[cid] = "cpv"
+
+    missing_cids = [cid for cid in catchment_ids if cid not in amounts]
+    if missing_cids:
+        missing_cols = {
+            col_id for col_id, cid in col_to_cid.items() if cid in missing_cids
+        }
+        acpv_by_catchment: dict[int, list[float]] = {}
+        acpv_qs = (
+            AggregatedCollectionPropertyValue.objects.filter(
+                _map_aggregated_property_value_q(user),
+                collections__id__in=missing_cols,
+                property_id=cfg.specific_property_id,
+                year__in=value_years,
+                is_derived=False,
+            )
+            .exclude(average=0)
+            .values_list("collections__id", "average")
+        )
+        for col_id, avg in acpv_qs:
+            acpv_by_catchment.setdefault(col_to_cid[col_id], []).append(avg)
+        for cid, values in acpv_by_catchment.items():
+            if values:
+                amounts[cid] = sum(values) / len(values)
+                value_sources[cid] = "acpv"
+
+    data = []
+    for cid, row in best.items():
+        no_collection = row["collection_system"] == "No separate collection"
+        amount = None if no_collection else amounts.get(cid)
+        data.append(
+            {
+                "catchment_id": cid,
+                "amount": amount,
+                "no_collection": no_collection,
+                "value_source": None if no_collection else value_sources.get(cid),
+                "acpv_group_key": None,
+            }
+        )
+    return data
+
+
+class _Abfallatlas2022AmountViewSet(WasteAtlasViewSet):
+    """Abfallatlas 2022 amount base: fixed 2022 collections, 2020–21 values."""
+
+    permission_classes = [permissions.AllowAny]
+    waste_categories: tuple = ()
+
+    def list(self, request):
+        """Return a JSON array of {catchment_id, amount, no_collection}."""
+        country = request.query_params.get("country", "DE")
+        nuts_prefixes = _parse_nuts_prefixes(request)
+        data = _get_value_window_amount(
+            country,
+            ABFALLATLAS_2022_COLLECTION_YEAR,
+            ABFALLATLAS_2022_VALUE_YEARS,
+            self.waste_categories,
+            nuts_prefixes,
+            user=request,
+        )
+        serializer = CatchmentCollectionAmountSerializer(data, many=True)
+        return Response(serializer.data)
+
+
+class Abfallatlas2022BiowasteCollectionAmountViewSet(_Abfallatlas2022AmountViewSet):
+    """Abfallatlas 2022 biowaste amount (raw mean of 2020/21 specific values).
+
+    Example::
+
+        GET /waste_collection/waste-atlas/api/abfallatlas-2022-biowaste-collection-amount/?country=DE
+    """
+
+    waste_categories = ("Biowaste", "Food waste")
+
+
+class Abfallatlas2022ResidualCollectionAmountViewSet(_Abfallatlas2022AmountViewSet):
+    """Abfallatlas 2022 residual-waste amount.
+
+    Example::
+
+        GET /waste_collection/waste-atlas/api/abfallatlas-2022-residual-collection-amount/?country=DE
+    """
+
+    waste_categories = ("Residual waste",)
+
+
 class GreenWasteCollectionAmountViewSet(WasteAtlasViewSet):
     """Return specific waste collected for green waste (Karte 22).
 

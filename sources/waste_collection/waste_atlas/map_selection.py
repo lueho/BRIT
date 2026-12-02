@@ -104,6 +104,14 @@ def _build_map_set_region_scopes():
 
 MAP_SET_REGION_SCOPES = _build_map_set_region_scopes()
 
+# Map sets fixed to one publication year (``year_lock`` on the region): the
+# selector offers only that year and no change map exists for the set.
+MAP_SET_YEAR_LOCKS = {
+    page["selector_set"]: page["year"]
+    for page in MAP_PAGES
+    if page["selector_set"] and page.get("year_lock")
+}
+
 # ── Overview directory ──────────────────────────────────────────────────────
 # Region tabs on the overview page. Each tab groups one or more map sets so the
 # registry-driven directory stays browseable. ``id`` doubles as the ``?region=``
@@ -113,7 +121,7 @@ OVERVIEW_REGION_GROUPS = (
     {
         "id": "germany",
         "label": "Germany",
-        "map_sets": ("DE", "DE-BW-RP", "DE-BW", "DE-RP", "DE-NW"),
+        "map_sets": ("DE", "DE-AA2022", "DE-BW-RP", "DE-BW", "DE-RP", "DE-NW"),
     },
     {"id": "catalonia", "label": "Catalonia", "map_sets": ("ES-CT",)},
     {
@@ -511,9 +519,11 @@ def _resolved_map_selection(reverse_func):
                 "waste_category": _selection_waste_category(theme),
                 "label": _selection_theme_label(theme, theme_selection),
                 "url": reverse_func(theme_selection["route_name"]),
-                "change_url": reverse_func(
-                    "waste-atlas-change-map", args=[map_set, theme]
-                ),
+                # Year-locked sets have a single fixed year; there is
+                # nothing to compare, so no change map is offered.
+                "change_url": ""
+                if map_set in MAP_SET_YEAR_LOCKS
+                else reverse_func("waste-atlas-change-map", args=[map_set, theme]),
             }
             for theme, theme_selection in sorted(
                 map_selection["themes"].items(), key=_theme_sort_key
