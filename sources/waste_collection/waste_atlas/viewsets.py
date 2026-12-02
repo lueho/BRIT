@@ -1126,6 +1126,15 @@ class CatchmentViewSet(WasteAtlasGenericViewSet):
             request, self.filter_queryset(self.get_queryset())
         )
 
+    @action(detail=False, methods=["get"], url_path="abfallatlas-2022-geojson")
+    def abfallatlas_2022_geojson(self, request, *args, **kwargs):
+        """Return GeoJSON whose click targets are the 2022-12-31 collections."""
+        return self._geojson_response(
+            request,
+            self.filter_queryset(self.get_queryset()),
+            collection_filters={"valid_from": ABFALLATLAS_2022_VALID_FROM},
+        )
+
     @action(detail=False, methods=["get"], url_path="collection-geojson")
     def collection_geojson(self, request, *args, **kwargs):
         """Return GeoJSON for catchments assigned directly to collections."""
@@ -1219,7 +1228,7 @@ class CatchmentViewSet(WasteAtlasGenericViewSet):
         )
         return Response(payload_data)
 
-    def _geojson_response(self, request, queryset):
+    def _geojson_response(self, request, queryset, collection_filters=None):
         _country, year = _parse_country_year(request)
         queryset = _with_catchment_revision(queryset, year, request)
         rejection_response = get_unbounded_geojson_rejection_response(
@@ -1236,12 +1245,14 @@ class CatchmentViewSet(WasteAtlasGenericViewSet):
                 geometry_simplify_tolerance(),
             )
         )
-        queryset = self._with_atlas_collection(request, queryset)
+        queryset = self._with_atlas_collection(
+            request, queryset, collection_filters=collection_filters
+        )
         serializer = self.get_serializer(queryset, many=True)
         return Response(serializer.data)
 
     @staticmethod
-    def _with_atlas_collection(request, queryset):
+    def _with_atlas_collection(request, queryset, collection_filters=None):
         """Prefetch the collections a click on the current map may open.
 
         Composite themes pass several comma-separated categories, one per
@@ -1266,6 +1277,7 @@ class CatchmentViewSet(WasteAtlasGenericViewSet):
                 year,
                 _COLLECTION_DETAIL_CATEGORIES[category],
                 nuts_prefixes,
+                extra_filters=collection_filters,
                 user=request,
             )
             collection_ids.extend(
@@ -2883,36 +2895,60 @@ def _get_value_window_amount(
 ):
     """Return per-catchment amount as the mean over a fixed year window.
 
-    Only collections whose ``valid_from`` equals *valid_from* are
-    selected — the same exact-date filter as the published SQL, not the
-    whole year.  The mean is taken over all ``specific waste collected``
-    CPV rows with ``year`` in *value_years* attached to those collections
-    themselves, excluding derived values and zero rows — like SQL ``AVG``,
-    not per year first.  When no CPV row exists, the mean of ACPV
-    ``average`` rows in the same window is used instead; derived ACPVs
-    are excluded — the reproduced publication predates the
-    derived-aggregate backfill.
+    Eligible collections are those whose ``valid_from`` equals
+    *valid_from* — the same exact-date filter as the published SQL, not
+    the whole year — scoped by country, waste categories, NUTS prefixes
+    and visibility exactly like ``_select_primary_collections``.  Per
+    catchment they are ranked by ``_COLLECTION_SYSTEM_PRIORITY`` (then
+    id); the first one is the primary and alone decides
+    ``no_collection``.
+
+    Values are computed per collection, never pooled: the mean of its raw
+    (non-derived), nonzero ``specific waste collected`` CPV rows with
+    ``year`` in *value_years*, like SQL ``AVG``; when no CPV row exists,
+    the mean of the raw nonzero ACPV ``average`` rows in the same window
+    linked to that collection is used instead — a per-collection
+    ``COALESCE`` like the published SQL.  Derived values are excluded
+    everywhere — the reproduced publication predates the
+    derived-aggregate backfill.  The catchment's amount and
+    ``value_source`` come from the first collection in rank order that
+    has a value.
     """
-    best = _select_primary_collections(
-        country,
-        valid_from.year,
-        waste_categories,
-        nuts_prefixes,
-        extra_filters={"valid_from": valid_from},
-        user=user,
+    qs = _collection_qs(user).filter(
+        _country_filter_q("catchment__", country),
+        valid_from=valid_from,
     )
-    catchment_ids = list(best.keys())
-    col_to_cid = {row["collection_id"]: cid for cid, row in best.items()}
+    if waste_categories is not None:
+        qs = _filter_by_waste_categories(qs, waste_categories)
+    qs = _apply_nuts_prefix_filter(qs, nuts_prefixes, catchment_path="catchment__")
+    rows = qs.order_by("catchment_id", "id").values_list(
+        "id", "catchment_id", "collection_system__name"
+    )
+
+    ranked: dict[int, list[dict]] = {}
+    for collection_id, catchment_id, system in rows:
+        ranked.setdefault(catchment_id, []).append(
+            {
+                "collection_id": collection_id,
+                "collection_system": system,
+                "rank": (_COLLECTION_SYSTEM_PRIORITY.get(system, 99), collection_id),
+            }
+        )
+    for entries in ranked.values():
+        entries.sort(key=lambda entry: entry["rank"])
 
     cfg = get_derived_property_config()
+    collection_ids = [
+        entry["collection_id"] for entries in ranked.values() for entry in entries
+    ]
     amounts: dict[int, float] = {}
     value_sources: dict[int, str] = {}
 
-    cpv_by_catchment: dict[int, list[float]] = {}
+    cpv_values: dict[int, list[float]] = {}
     cpv_qs = (
         CollectionPropertyValue.objects.filter(
             _map_property_value_q(user),
-            collection_id__in=col_to_cid,
+            collection_id__in=collection_ids,
             property_id=cfg.specific_property_id,
             year__in=value_years,
             is_derived=False,
@@ -2921,18 +2957,11 @@ def _get_value_window_amount(
         .values_list("collection_id", "average")
     )
     for col_id, avg in cpv_qs:
-        cpv_by_catchment.setdefault(col_to_cid[col_id], []).append(avg)
-    for cid, values in cpv_by_catchment.items():
-        if values:
-            amounts[cid] = sum(values) / len(values)
-            value_sources[cid] = "cpv"
+        cpv_values.setdefault(col_id, []).append(avg)
 
-    missing_cids = [cid for cid in catchment_ids if cid not in amounts]
-    if missing_cids:
-        missing_cols = {
-            col_id for col_id, cid in col_to_cid.items() if cid in missing_cids
-        }
-        acpv_by_catchment: dict[int, list[float]] = {}
+    missing_cols = [col_id for col_id in collection_ids if col_id not in cpv_values]
+    acpv_values: dict[int, list[float]] = {}
+    if missing_cols:
         acpv_qs = (
             AggregatedCollectionPropertyValue.objects.filter(
                 _map_aggregated_property_value_q(user),
@@ -2945,15 +2974,30 @@ def _get_value_window_amount(
             .values_list("collections__id", "average")
         )
         for col_id, avg in acpv_qs:
-            acpv_by_catchment.setdefault(col_to_cid[col_id], []).append(avg)
-        for cid, values in acpv_by_catchment.items():
-            if values:
-                amounts[cid] = sum(values) / len(values)
-                value_sources[cid] = "acpv"
+            acpv_values.setdefault(col_id, []).append(avg)
+
+    collection_values = {
+        col_id: ("cpv", sum(values) / len(values))
+        for col_id, values in cpv_values.items()
+    }
+    collection_values.update(
+        {
+            col_id: ("acpv", sum(values) / len(values))
+            for col_id, values in acpv_values.items()
+            if col_id not in collection_values
+        }
+    )
+
+    for cid, entries in ranked.items():
+        for entry in entries:
+            result = collection_values.get(entry["collection_id"])
+            if result is not None:
+                value_sources[cid], amounts[cid] = result
+                break
 
     data = []
-    for cid, row in best.items():
-        no_collection = row["collection_system"] == "No separate collection"
+    for cid, entries in ranked.items():
+        no_collection = entries[0]["collection_system"] == "No separate collection"
         amount = None if no_collection else amounts.get(cid)
         data.append(
             {

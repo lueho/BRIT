@@ -2320,6 +2320,7 @@ MAP_PAGES = [
         "waste-atlas-abfallatlas-2022-biowaste-collection-amount-map",
         overrides={
             "dataUrl": "/waste_collection/waste-atlas/api/abfallatlas-2022-biowaste-collection-amount/",
+            "catchmentDataUrl": "/waste_collection/waste-atlas/api/catchment/abfallatlas-2022-geojson/",
             "outlineGeoJsonUrl": None,
             "overlayPatternField": None,
             "overlayPatternLegendLabel": None,
@@ -2333,6 +2334,7 @@ MAP_PAGES = [
         "waste-atlas-abfallatlas-2022-residual-collection-amount-map",
         overrides={
             "dataUrl": "/waste_collection/waste-atlas/api/abfallatlas-2022-residual-collection-amount/",
+            "catchmentDataUrl": "/waste_collection/waste-atlas/api/catchment/abfallatlas-2022-geojson/",
             "outlineGeoJsonUrl": None,
             "overlayPatternField": None,
             "overlayPatternLegendLabel": None,

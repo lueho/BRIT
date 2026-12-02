@@ -60,6 +60,7 @@ class Abfallatlas2022AmountViewSetTests(APITestCase):
         cls.biowaste, _ = WasteCategory.objects.get_or_create(name="Biowaste")
         cls.residual, _ = WasteCategory.objects.get_or_create(name="Residual waste")
         cls.d2d, _ = CollectionSystem.objects.get_or_create(name="Door to door")
+        cls.bring_point, _ = CollectionSystem.objects.get_or_create(name="Bring point")
         cls.no_collection, _ = CollectionSystem.objects.get_or_create(
             name="No separate collection"
         )
@@ -75,6 +76,9 @@ class Abfallatlas2022AmountViewSetTests(APITestCase):
         cls.catchment_residual = cls._make_catchment("AA22 Residual")
         cls.catchment_private = cls._make_catchment("AA22 Private")
         cls.catchment_jan1 = cls._make_catchment("AA22 Jan 1")
+        cls.catchment_secondary = cls._make_catchment("AA22 Secondary")
+        cls.catchment_primary_wins = cls._make_catchment("AA22 Primary Wins")
+        cls.catchment_primary_acpv = cls._make_catchment("AA22 Primary ACPV")
 
         mean_col = cls._collection(cls.catchment_mean)
         cls._cpv(mean_col, 2020, 100.0)
@@ -118,6 +122,26 @@ class Abfallatlas2022AmountViewSetTests(APITestCase):
         jan1_col = cls._collection(cls.catchment_jan1, valid_from=date(2022, 1, 1))
         cls._cpv(jan1_col, 2020, 100.0)
         cls._cpv(jan1_col, 2021, 120.0)
+
+        cls._collection(cls.catchment_secondary)
+        secondary_col = cls._collection(
+            cls.catchment_secondary, collection_system=cls.bring_point
+        )
+        cls._cpv(secondary_col, 2021, 80.0)
+
+        primary_wins_col = cls._collection(cls.catchment_primary_wins)
+        cls._cpv(primary_wins_col, 2021, 100.0)
+        secondary_wins_col = cls._collection(
+            cls.catchment_primary_wins, collection_system=cls.bring_point
+        )
+        cls._cpv(secondary_wins_col, 2021, 20.0)
+
+        primary_acpv_col = cls._collection(cls.catchment_primary_acpv)
+        cls._acpv([primary_acpv_col], 2021, 60.0)
+        secondary_cpv_col = cls._collection(
+            cls.catchment_primary_acpv, collection_system=cls.bring_point
+        )
+        cls._cpv(secondary_cpv_col, 2021, 80.0)
 
         private_col = cls._collection(cls.catchment_private)
         cls._cpv(
@@ -257,6 +281,25 @@ class Abfallatlas2022AmountViewSetTests(APITestCase):
         """The published SQL selects exactly the 2022-12-31 collections."""
         self.assertNotIn(self.catchment_jan1.id, self._rows(BIO_ENDPOINT))
 
+    def test_a_secondary_collection_supplies_the_amount_when_the_primary_has_none(
+        self,
+    ):
+        row = self._rows(BIO_ENDPOINT)[self.catchment_secondary.id]
+        self.assertEqual(row["amount"], 80.0)
+        self.assertEqual(row["value_source"], "cpv")
+        self.assertFalse(row["no_collection"])
+
+    def test_the_primary_collection_value_wins_over_a_secondary_value(self):
+        row = self._rows(BIO_ENDPOINT)[self.catchment_primary_wins.id]
+        self.assertEqual(row["amount"], 100.0)
+        self.assertEqual(row["value_source"], "cpv")
+
+    def test_a_primary_aggregate_value_wins_over_a_secondary_cpv(self):
+        """Per-collection COALESCE, like the published SQL: values never pool."""
+        row = self._rows(BIO_ENDPOINT)[self.catchment_primary_acpv.id]
+        self.assertEqual(row["amount"], 60.0)
+        self.assertEqual(row["value_source"], "acpv")
+
     def test_the_year_param_does_not_change_the_collection_year(self):
         rows = self._rows(BIO_ENDPOINT, year=2024)
         self.assertEqual(rows[self.catchment_mean.id]["amount"], 110.0)
@@ -264,6 +307,75 @@ class Abfallatlas2022AmountViewSetTests(APITestCase):
     def test_unpublished_values_are_not_visible_anonymously(self):
         row = self._rows(BIO_ENDPOINT)[self.catchment_private.id]
         self.assertIsNone(row["amount"])
+
+
+class Abfallatlas2022GeojsonTests(APITestCase):
+    """The Abfallatlas maps open the 2022-12-31 collection on click."""
+
+    GEOJSON_URL = "/waste_collection/waste-atlas/api/catchment/geojson/"
+    AA22_GEOJSON_URL = (
+        "/waste_collection/waste-atlas/api/catchment/abfallatlas-2022-geojson/"
+    )
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.biowaste, _ = WasteCategory.objects.get_or_create(name="Biowaste")
+        cls.d2d, _ = CollectionSystem.objects.get_or_create(name="Door to door")
+        cls.bring_point, _ = CollectionSystem.objects.get_or_create(name="Bring point")
+        cls.catchment = CollectionCatchment.objects.create(
+            name="AA22 Geojson Catchment",
+            region=Region.objects.create(
+                name="Region DE AA22 Geojson",
+                country="DE",
+                borders=GeoPolygon.objects.create(
+                    geom=MultiPolygon(Polygon(((0, 0), (0, 1), (1, 1), (1, 0), (0, 0))))
+                ),
+            ),
+        )
+        cls.jan_collection = Collection.objects.create(
+            name="AA22 Geojson Jan",
+            catchment=cls.catchment,
+            waste_category=cls.biowaste,
+            collection_system=cls.d2d,
+            valid_from=date(2022, 1, 1),
+            publication_status=UserCreatedObject.STATUS_PUBLISHED,
+        )
+        cls.dec_collection = Collection.objects.create(
+            name="AA22 Geojson Dec",
+            catchment=cls.catchment,
+            waste_category=cls.biowaste,
+            collection_system=cls.bring_point,
+            valid_from=date(2022, 12, 31),
+            publication_status=UserCreatedObject.STATUS_PUBLISHED,
+        )
+
+    def _click_target(self, url):
+        response = self.client.get(
+            url,
+            {
+                "country": "DE",
+                "year": "2022",
+                "collection_detail_category": "biowaste",
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return next(
+            feature["properties"]["collection_detail_url"]
+            for feature in response.data["features"]
+            if feature["properties"]["catchment_id"] == self.catchment.id
+        )
+
+    def test_the_abfallatlas_geojson_targets_the_1231_collection(self):
+        self.assertEqual(
+            self._click_target(self.AA22_GEOJSON_URL),
+            reverse("collection-detail", kwargs={"pk": self.dec_collection.id}),
+        )
+
+    def test_the_regular_geojson_still_targets_the_whole_year_primary(self):
+        self.assertEqual(
+            self._click_target(self.GEOJSON_URL),
+            reverse("collection-detail", kwargs={"pk": self.jan_collection.id}),
+        )
 
 
 class Abfallatlas2022PageTests(TestCase):
@@ -296,6 +408,10 @@ class Abfallatlas2022PageTests(TestCase):
             config["dataUrl"],
             "/waste_collection/waste-atlas/api/abfallatlas-2022-biowaste-collection-amount/",
         )
+        self.assertEqual(
+            config["catchmentDataUrl"],
+            "/waste_collection/waste-atlas/api/catchment/abfallatlas-2022-geojson/",
+        )
         self.assertIsNone(config["outlineGeoJsonUrl"])
         self.assertIsNone(config["overlayPatternField"])
         self.assertIsNone(config["overlayPatternLegendLabel"])
@@ -304,6 +420,10 @@ class Abfallatlas2022PageTests(TestCase):
         self.assertEqual(
             config["dataUrl"],
             "/waste_collection/waste-atlas/api/abfallatlas-2022-residual-collection-amount/",
+        )
+        self.assertEqual(
+            config["catchmentDataUrl"],
+            "/waste_collection/waste-atlas/api/catchment/abfallatlas-2022-geojson/",
         )
         self.assertIsNone(config["outlineGeoJsonUrl"])
         self.assertIsNone(config["overlayPatternField"])
