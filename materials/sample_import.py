@@ -250,7 +250,7 @@ def _header_issues(header):
     return issues
 
 
-def _rows_from_matrix(matrix):
+def _rows_from_matrix(matrix, row_numbers=None):
     matrix = list(matrix)
     if not matrix:
         raise SampleImportValidationError(
@@ -262,7 +262,10 @@ def _rows_from_matrix(matrix):
         raise SampleImportValidationError(issues)
 
     rows = []
-    for row_number, cells in enumerate(matrix[1:], start=2):
+    for matrix_index, cells in enumerate(matrix[1:], start=1):
+        row_number = (
+            row_numbers[matrix_index] if row_numbers is not None else matrix_index + 1
+        )
         if len(cells) != len(header):
             _issue(
                 issues,
@@ -297,6 +300,13 @@ def _rows_from_matrix(matrix):
             ]
         )
     return rows
+
+
+def _blank_xlsx_row(row):
+    return all(
+        cell.value is None or (isinstance(cell.value, str) and not cell.value.strip())
+        for cell in row
+    )
 
 
 def parse_sample_import_file(uploaded_file):
@@ -357,13 +367,16 @@ def parse_sample_import_file(uploaded_file):
                     ]
                 )
             matrix = []
+            row_numbers = []
             measurement_row_count = 0
             for row_number, row in enumerate(
                 sheet.iter_rows(values_only=False, max_col=len(SAMPLE_IMPORT_COLUMNS)),
                 start=1,
             ):
+                if row_number > 1 and _blank_xlsx_row(row):
+                    continue
                 cells = [_text_cell(cell.value, cell.number_format) for cell in row]
-                if row_number > 1 and any(cells):
+                if row_number > 1:
                     measurement_row_count += 1
                 if measurement_row_count > SAMPLE_IMPORT_MAX_ROWS:
                     raise SampleImportValidationError(
@@ -378,6 +391,7 @@ def parse_sample_import_file(uploaded_file):
                         ]
                     )
                 matrix.append(cells)
+                row_numbers.append(row_number)
         except SampleImportValidationError:
             raise
         except Exception as exc:
@@ -388,7 +402,7 @@ def parse_sample_import_file(uploaded_file):
                     )
                 ]
             ) from exc
-        return _rows_from_matrix(matrix)
+        return _rows_from_matrix(matrix, row_numbers=row_numbers)
 
     raise SampleImportValidationError(
         [
@@ -1147,23 +1161,16 @@ def execute_sample_import(payload, user):
     measurement_count = 0
     with transaction.atomic():
         actor = authorize_create(user, Sample)
-        series_ids = sorted(
-            {
-                sample_data["series_id"]
-                for sample_data in payload.get("samples") or []
-                if sample_data.get("series_id") is not None
-            }
+        indexed_samples = sorted(
+            enumerate(payload.get("samples") or []),
+            key=lambda item: (
+                item[1].get("series_id") is not None,
+                item[1].get("series_id") or 0,
+                item[0],
+            ),
         )
         locked_series = {}
-        for series_id in series_ids:
-            series = (
-                SampleSeries._base_manager.select_for_update()
-                .filter(pk=series_id)
-                .first()
-            )
-            if series is not None:
-                locked_series[series_id] = series
-        for sample_data in payload.get("samples") or []:
+        for original_index, sample_data in indexed_samples:
             measurements = sample_data.get("measurements") or []
             first_row_number = (
                 measurements[0].get("row_number") if measurements else None
@@ -1179,6 +1186,13 @@ def execute_sample_import(payload, user):
             )
             series = None
             if sample_data.get("series_id") is not None:
+                series_id = sample_data["series_id"]
+                if series_id not in locked_series:
+                    locked_series[series_id] = (
+                        SampleSeries._base_manager.select_for_update()
+                        .filter(pk=series_id)
+                        .first()
+                    )
                 series = _required_object(
                     SampleSeries,
                     sample_data.get("series_id"),
@@ -1187,7 +1201,7 @@ def execute_sample_import(payload, user):
                     row_number=first_row_number,
                     field="series",
                 )
-                series = locked_series.get(series.pk, series)
+                series = locked_series.get(series.pk) or series
             timestep = None
             if sample_data.get("timestep_id") is not None:
                 timestep = _required_object(
@@ -1326,9 +1340,9 @@ def execute_sample_import(payload, user):
                 validate_created_parent(measurement, parent=sample)
                 record_creation(measurement_actor, measurement)
                 measurement_count += 1
-            created_samples.append(sample)
+            created_samples.append((original_index, sample))
 
     return SampleImportResult(
-        samples=created_samples,
+        samples=[sample for _, sample in sorted(created_samples)],
         measurement_count=measurement_count,
     )

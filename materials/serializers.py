@@ -23,6 +23,7 @@ from .models import (
     ComponentMeasurement,
     Composition,
     Material,
+    MaterialComponent,
     MaterialPropertyValue,
     Sample,
     SampleGroup,
@@ -750,6 +751,11 @@ class CompositionWriteSerializer(ModelSerializer):
             "fractions_of",
             "order",
         )
+
+    def create(self, validated_data):
+        if validated_data.get("fractions_of") is None:
+            validated_data["fractions_of"] = MaterialComponent.objects.default()
+        return super().create(validated_data)
 
 
 class ComponentMeasurementReadSerializer(

@@ -1020,11 +1020,10 @@ class CompositionViewSetTestCase(ViewSetWithPermissionsTestCase):
             content_type=JSON,
         )
         self.assertEqual(response.status_code, 201)
-        self.assertTrue(
-            Composition.objects.filter(
-                sample=self.member_sample, group=extra_group, owner=self.member
-            ).exists()
+        composition = Composition.objects.get(
+            sample=self.member_sample, group=extra_group, owner=self.member
         )
+        self.assertEqual(composition.fractions_of, MaterialComponent.objects.default())
 
     def test_post_http_201_for_editor_with_edit_grant_on_private_sample(self):
         """Owned children resolve through parent edit: an editor with a

@@ -1058,7 +1058,20 @@ SAMPLE_SECTIONS = {
 }
 
 
-class CompositionModelForm(UserCreatedObjectFormMixin, SimpleModelForm):
+class CompositionDefaultBasisMixin:
+    def save(self, commit=True):
+        instance = super().save(commit=False)
+        if instance.fractions_of is None and instance.pk is None:
+            instance.fractions_of = MaterialComponent.objects.default()
+        if commit:
+            instance.save()
+            self.save_m2m()
+        return instance
+
+
+class CompositionModelForm(
+    CompositionDefaultBasisMixin, UserCreatedObjectFormMixin, SimpleModelForm
+):
     class Meta:
         model = Composition
         fields = ("group", "sample", "fractions_of")
@@ -1068,7 +1081,9 @@ class CompositionModalModelForm(ModalModelFormMixin, CompositionModelForm):
     pass
 
 
-class SampleAddCompositionForm(UserCreatedObjectFormMixin, SimpleModelForm):
+class SampleAddCompositionForm(
+    CompositionDefaultBasisMixin, UserCreatedObjectFormMixin, SimpleModelForm
+):
     sample = ModelChoiceField(queryset=Sample.objects.none())
 
     class Meta:

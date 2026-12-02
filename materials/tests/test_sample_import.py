@@ -13,7 +13,9 @@ from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from openpyxl import Workbook
+from openpyxl.styles import PatternFill
 
+import materials.sample_import as sample_import
 from bibliography.models import Source
 from distributions.models import TemporalDistribution, Timestep
 from materials.models import (
@@ -398,6 +400,33 @@ class SampleImportPreparationTestCase(TestCase):
             plan = prepare_sample_import(upload, self.user)
 
         self.assertEqual(plan.measurement_count, 1)
+
+    def test_sparse_xlsx_buffers_only_nonblank_rows_and_preserves_row_numbers(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(SAMPLE_IMPORT_COLUMNS)
+        for column, value in enumerate(self.valid_rows()[0], start=1):
+            sheet.cell(row=4, column=column, value=value)
+        sheet.cell(row=100, column=1).fill = PatternFill(
+            fill_type="solid", start_color="FFFF0000", end_color="FFFF0000"
+        )
+        stream = io.BytesIO()
+        workbook.save(stream)
+        upload = SimpleUploadedFile(
+            "samples.xlsx",
+            stream.getvalue(),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        original = sample_import._rows_from_matrix
+
+        with patch(
+            "materials.sample_import._rows_from_matrix", wraps=original
+        ) as parser:
+            plan = prepare_sample_import(upload, self.user)
+
+        matrix = parser.call_args.args[0]
+        self.assertEqual(len(matrix), 2)
+        self.assertEqual(plan.payload["samples"][0]["measurements"][0]["row_number"], 4)
 
     def test_prepare_accepts_same_sample_sources_in_different_order(self):
         second = Source.objects.create(
