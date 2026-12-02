@@ -336,6 +336,41 @@ class Abfallatlas2022PageTests(TestCase):
         self.assertContains(response, "Abfallatlas 2022")
         self.assertContains(response, self.biowaste_url)
 
+    def test_the_overview_directory_lists_only_the_two_maps_unscoped(self):
+        from sources.waste_collection.waste_atlas.map_selection import (
+            build_overview_directory_context,
+        )
+
+        ctx = build_overview_directory_context(reverse)
+        region = next(
+            region
+            for group in ctx["directory_region_groups"]
+            for region in group["regions"]
+            if region["value"] == "DE-AA2022"
+        )
+        urls = {
+            entry["url"] for section in region["sections"] for entry in section["maps"]
+        }
+        self.assertEqual(
+            urls,
+            {
+                reverse("waste-atlas-abfallatlas-2022-biowaste-collection-amount-map"),
+                reverse("waste-atlas-abfallatlas-2022-residual-collection-amount-map"),
+            },
+        )
+
+    def test_the_selector_offers_only_the_two_themes_for_the_set(self):
+        from sources.waste_collection.waste_atlas.map_selection import (
+            build_map_selection_context,
+        )
+
+        ctx = build_map_selection_context(reverse, selected_map_set="DE-AA2022")
+        themes = ctx["map_selection_themes_by_map_set"]["DE-AA2022"]
+        self.assertEqual(
+            {theme["value"] for theme in themes},
+            {"biowaste_collection_amount", "residual_collection_amount"},
+        )
+
 
 @override_settings(
     WASTE_COLLECTION_SPECIFIC_WASTE_PROPERTY_ID=None,

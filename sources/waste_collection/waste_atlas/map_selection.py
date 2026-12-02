@@ -458,6 +458,7 @@ def _generic_theme_options(reverse_func):
             ),
             "url": reverse_func(page["name"]),
             "change_url": "",
+            "generic": True,
         }
         for theme, page in generic_pages_by_theme.items()
     ]
@@ -465,7 +466,9 @@ def _generic_theme_options(reverse_func):
 
 def _add_generic_theme_fallbacks(themes_by_map_set, reverse_func):
     generic_theme_options = _generic_theme_options(reverse_func)
-    for selected_themes in themes_by_map_set.values():
+    for map_set, selected_themes in themes_by_map_set.items():
+        if map_set in MAP_SET_YEAR_LOCKS:
+            continue
         existing_themes = {theme["value"] for theme in selected_themes}
         selected_themes.extend(
             theme.copy()
@@ -643,9 +646,9 @@ def _directory_region_context(map_set, themes, reverse_func):
     for theme in themes:
         theme_value = theme["value"]
         url = (
-            theme["url"]
-            if theme["change_url"]
-            else _url_with_map_set_scope(theme["url"], map_set)
+            _url_with_map_set_scope(theme["url"], map_set)
+            if theme.get("generic")
+            else theme["url"]
         )
         entry = {
             "title": THEME_LABELS.get(theme_value, theme["label"]),
