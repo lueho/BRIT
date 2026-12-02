@@ -5,14 +5,38 @@
     <p>
       Upload a strict BRIT sample import table. The importer creates private samples,
       their composition settings, and component measurements in one atomic import.
-      Materials, series, timesteps, units, components, analytical methods, and sources
-      must already exist and be accessible to you.
+      It never creates referenced vocabulary or bibliography records implicitly.
     </p>
+    <h2 class="h6">Required reference records</h2>
+    <p>
+      The material, component group, component, and weight-fraction unit must already
+      exist and be accessible to you. The material must be categorized as a sample
+      substrate (normally Bioresource). Optional references — series, timestep,
+      basis component, analytical method, and sources — must also already exist when used.
+    </p>
+    <h2 class="h6">How to reference records</h2>
+    <ul>
+      <li>
+        Most reference columns accept exact, case-insensitive object names or
+        <code>id:&lt;primary key&gt;</code>. If a name is ambiguous, use
+        <code>id:&lt;primary key&gt;</code>.
+      </li>
+      <li>
+        Sources accept an exact citation key, exact title, or
+        <code>id:&lt;primary key&gt;</code>. Separate multiple sources with semicolons.
+      </li>
+      <li>
+        A series must use the same material as the sample, and the timestep's
+        distribution must be attached to the selected series. Leave series fields
+        blank for standalone samples.
+      </li>
+      <li>
+        Locations are free text. Repeat identical sample metadata on every measurement row
+        belonging to the same sample.
+      </li>
+    </ul>
     <p class="mb-0">
       <a href="{% url 'sample-import-template' %}">Download the TSV template</a>.
-      Reference fields accept exact names or <code>id:&lt;primary key&gt;</code>.
-      Repeat the sample metadata on every measurement row; blank series fields create
-      standalone samples. Separate multiple sources with semicolons.
     </p>
   </div>
   {% if import_issues %}
