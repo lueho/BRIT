@@ -293,7 +293,13 @@ class AtlasMapView(TemplateView):
         page = self.page
         selected_map_set = self.get_selected_map_set()
         ctx["country"] = self.get_country()
-        ctx["year"] = str(parse_year(self.request.GET.get("year"), page["year"]))
+        # Year-locked pages reproduce a fixed publication year and ignore
+        # the ``?year=`` override.
+        ctx["year"] = (
+            page["year"]
+            if page.get("year_lock")
+            else str(parse_year(self.request.GET.get("year"), page["year"]))
+        )
         ctx.update(
             _atlas_access_context(self.request.user, self.request.GET.get("scope"))
         )
@@ -337,6 +343,9 @@ class AtlasMapView(TemplateView):
                 selected_theme=page["theme"],
             )
         )
+        if page.get("year_lock"):
+            # The year dropdown only offers the page's fixed year.
+            ctx["map_selection_years"] = (page["year"],)
         selected_theme_option = next(
             (
                 theme
@@ -386,15 +395,18 @@ class AtlasMapView(TemplateView):
             "waste-atlas-permalink", args=[page["selector_set"], page["theme"], 0]
         )
         base = self.request.build_absolute_uri(placeholder.removesuffix("0/"))
+        permalink_years = (
+            (page["year"],) if page.get("year_lock") else MAP_SELECTION_YEARS
+        )
         return {
             "atlas_permalink_url": f"{base}{year}/"
-            if year in MAP_SELECTION_YEARS and self.shows_registered_region()
+            if year in permalink_years and self.shows_registered_region()
             else "",
             "atlas_permalink_base": base,
             "atlas_permalink_country": page["country"],
             "atlas_permalink_nuts_prefix": page.get("nuts_prefix", ""),
             "atlas_permalink_nuts_level": page.get("nuts_level", ""),
-            "atlas_permalink_years": ",".join(MAP_SELECTION_YEARS),
+            "atlas_permalink_years": ",".join(permalink_years),
         }
 
 
@@ -453,9 +465,12 @@ class AtlasPermalinkView(RedirectView):
     permanent = False
 
     def get_redirect_url(self, *args, map_set, theme, year, **kwargs):
-        if str(year) not in MAP_SELECTION_YEARS:
-            raise Http404(f"No waste atlas map for year {year}")
         page = resolve_map_page(map_set.upper(), theme)
+        allowed_years = (
+            (page["year"],) if page.get("year_lock") else MAP_SELECTION_YEARS
+        )
+        if str(year) not in allowed_years:
+            raise Http404(f"No waste atlas map for year {year}")
         return f"{reverse(page['name'])}?{urlencode({'year': year})}"
 
 

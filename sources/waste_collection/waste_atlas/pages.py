@@ -14,6 +14,9 @@ from utils.external_urls import ABFALLATLAS_URL as ABFALLATLAS_URL
 # ``selector_set`` is the map-set key shown in the region selector
 # (None = page is not listed in the selector, e.g. legacy generic routes).
 # ``lock`` = ignore ``country``/``nuts_*`` query-string overrides.
+# ``year_lock`` = the map set is fixed to ``year`` (e.g. a publication's
+# fixed-year reproduction): the page ignores ``?year=``, the selector
+# offers only that year, and change maps/permalinks exist only for it.
 REGIONS = {
     "generic": {"selector_set": None, "country": "DE", "year": "2024", "lock": False},
     "germany": {
@@ -72,6 +75,14 @@ REGIONS = {
         "nuts_level": "3",
         "lock": True,
     },
+    "abfallatlas_2022": {
+        "selector_set": "DE-AA2022",
+        "country": "DE",
+        "year": "2022",
+        "nuts_level": "1",
+        "lock": True,
+        "year_lock": True,
+    },
     "denmark": {"selector_set": "DK", "country": "DK", "year": "2024", "lock": True},
     "sweden": {"selector_set": "SE", "country": "SE", "year": "2024", "lock": False},
     "netherlands": {
@@ -100,6 +111,7 @@ MAP_SET_LABELS = {
     "BE": "Belgium",
     "BE-FL-BR": "Flanders + Brussels",
     "DE": "Germany",
+    "DE-AA2022": "Abfallatlas 2022 (Germany)",
     "DE-BW-RP": "Baden-Württemberg & Rheinland-Pfalz",
     "DE-BW": "Baden-Württemberg",
     "DE-RP": "Rheinland-Pfalz",
@@ -2298,5 +2310,34 @@ MAP_PAGES = [
         "Organic stream separation rate (%)",
         "map/rp/organic-waste-ratio/",
         "waste-atlas-rp-organic-waste-ratio-map",
+    ),
+    # ── abfallatlas_2022 ──
+    _page(
+        "abfallatlas_2022",
+        "biowaste_collection_amount",
+        "Specifically collected amount of biowaste (Abfallatlas 2022)",
+        "map/abfallatlas-2022/biowaste-collection-amount/",
+        "waste-atlas-abfallatlas-2022-biowaste-collection-amount-map",
+        overrides={
+            "dataUrl": "/waste_collection/waste-atlas/api/abfallatlas-2022-biowaste-collection-amount/",
+            "catchmentDataUrl": "/waste_collection/waste-atlas/api/catchment/abfallatlas-2022-geojson/",
+            "outlineGeoJsonUrl": None,
+            "overlayPatternField": None,
+            "overlayPatternLegendLabel": None,
+        },
+    ),
+    _page(
+        "abfallatlas_2022",
+        "residual_collection_amount",
+        "Specifically collected amount of residual waste (Abfallatlas 2022)",
+        "map/abfallatlas-2022/residual-collection-amount/",
+        "waste-atlas-abfallatlas-2022-residual-collection-amount-map",
+        overrides={
+            "dataUrl": "/waste_collection/waste-atlas/api/abfallatlas-2022-residual-collection-amount/",
+            "catchmentDataUrl": "/waste_collection/waste-atlas/api/catchment/abfallatlas-2022-geojson/",
+            "outlineGeoJsonUrl": None,
+            "overlayPatternField": None,
+            "overlayPatternLegendLabel": None,
+        },
     ),
 ]

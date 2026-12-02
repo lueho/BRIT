@@ -1,6 +1,8 @@
 from rest_framework import permissions, routers
 
 from .viewsets import (
+    Abfallatlas2022BiowasteCollectionAmountViewSet,
+    Abfallatlas2022ResidualCollectionAmountViewSet,
     AccessControlViewSet,
     BinConfigurationViewSet,
     BiowasteCollectionAmountViewSet,
@@ -256,6 +258,16 @@ router.register(
     "biowaste-collection-amount",
     BiowasteCollectionAmountViewSet,
     basename="api-waste-atlas-biowaste-collection-amount",
+)
+router.register(
+    "abfallatlas-2022-residual-collection-amount",
+    Abfallatlas2022ResidualCollectionAmountViewSet,
+    basename="api-waste-atlas-abfallatlas-2022-residual-collection-amount",
+)
+router.register(
+    "abfallatlas-2022-biowaste-collection-amount",
+    Abfallatlas2022BiowasteCollectionAmountViewSet,
+    basename="api-waste-atlas-abfallatlas-2022-biowaste-collection-amount",
 )
 router.register(
     "green-waste-collection-amount",

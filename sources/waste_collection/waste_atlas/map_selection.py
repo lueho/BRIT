@@ -104,6 +104,14 @@ def _build_map_set_region_scopes():
 
 MAP_SET_REGION_SCOPES = _build_map_set_region_scopes()
 
+# Map sets fixed to one publication year (``year_lock`` on the region): the
+# selector offers only that year and no change map exists for the set.
+MAP_SET_YEAR_LOCKS = {
+    page["selector_set"]: page["year"]
+    for page in MAP_PAGES
+    if page["selector_set"] and page.get("year_lock")
+}
+
 # ── Overview directory ──────────────────────────────────────────────────────
 # Region tabs on the overview page. Each tab groups one or more map sets so the
 # registry-driven directory stays browseable. ``id`` doubles as the ``?region=``
@@ -113,7 +121,7 @@ OVERVIEW_REGION_GROUPS = (
     {
         "id": "germany",
         "label": "Germany",
-        "map_sets": ("DE", "DE-BW-RP", "DE-BW", "DE-RP", "DE-NW"),
+        "map_sets": ("DE", "DE-AA2022", "DE-BW-RP", "DE-BW", "DE-RP", "DE-NW"),
     },
     {"id": "catalonia", "label": "Catalonia", "map_sets": ("ES-CT",)},
     {
@@ -450,6 +458,7 @@ def _generic_theme_options(reverse_func):
             ),
             "url": reverse_func(page["name"]),
             "change_url": "",
+            "generic": True,
         }
         for theme, page in generic_pages_by_theme.items()
     ]
@@ -457,7 +466,9 @@ def _generic_theme_options(reverse_func):
 
 def _add_generic_theme_fallbacks(themes_by_map_set, reverse_func):
     generic_theme_options = _generic_theme_options(reverse_func)
-    for selected_themes in themes_by_map_set.values():
+    for map_set, selected_themes in themes_by_map_set.items():
+        if map_set in MAP_SET_YEAR_LOCKS:
+            continue
         existing_themes = {theme["value"] for theme in selected_themes}
         selected_themes.extend(
             theme.copy()
@@ -511,9 +522,11 @@ def _resolved_map_selection(reverse_func):
                 "waste_category": _selection_waste_category(theme),
                 "label": _selection_theme_label(theme, theme_selection),
                 "url": reverse_func(theme_selection["route_name"]),
-                "change_url": reverse_func(
-                    "waste-atlas-change-map", args=[map_set, theme]
-                ),
+                # Year-locked sets have a single fixed year; there is
+                # nothing to compare, so no change map is offered.
+                "change_url": ""
+                if map_set in MAP_SET_YEAR_LOCKS
+                else reverse_func("waste-atlas-change-map", args=[map_set, theme]),
             }
             for theme, theme_selection in sorted(
                 map_selection["themes"].items(), key=_theme_sort_key
@@ -633,9 +646,9 @@ def _directory_region_context(map_set, themes, reverse_func):
     for theme in themes:
         theme_value = theme["value"]
         url = (
-            theme["url"]
-            if theme["change_url"]
-            else _url_with_map_set_scope(theme["url"], map_set)
+            _url_with_map_set_scope(theme["url"], map_set)
+            if theme.get("generic")
+            else theme["url"]
         )
         entry = {
             "title": THEME_LABELS.get(theme_value, theme["label"]),
