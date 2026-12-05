@@ -283,6 +283,7 @@ class CatchmentWasteRatioSerializer(serializers.Serializer):
     bio_amount = serializers.FloatField(allow_null=True)
     residual_amount = serializers.FloatField(allow_null=True)
     ratio = serializers.FloatField(allow_null=True)
+    no_collection = serializers.BooleanField()
     uses_aggregated_amount = serializers.BooleanField(default=False)
 
 

@@ -4719,6 +4719,7 @@ class WasteRatioMixedNumericTypesTests(APITestCase):
         self.assertEqual(row["bio_amount"], 100.0)
         self.assertEqual(row["residual_amount"], 50.0)
         self.assertAlmostEqual(row["ratio"], 2 / 3)
+        self.assertIs(row["no_collection"], False)
 
     def test_waste_ratio_unavailable_without_average_population(self):
         """No annual average observation -> fallback amount and ratio vanish."""
@@ -4736,6 +4737,53 @@ class WasteRatioMixedNumericTypesTests(APITestCase):
         self.assertIsNone(row["bio_amount"])
         self.assertEqual(row["residual_amount"], 50.0)
         self.assertIsNone(row["ratio"])
+        self.assertIs(row["no_collection"], False)
+
+    def test_waste_ratio_reports_explicit_no_collection_without_amounts(self):
+        """'No separate collection' is explicit, not inferred from tonnage."""
+        no_collection_system, _ = CollectionSystem.objects.get_or_create(
+            name="No separate collection"
+        )
+        food_category, _ = WasteCategory.objects.get_or_create(name="Food waste")
+        no_coll_catchment = CollectionCatchment.objects.create(
+            name="Ratio No Collection Catchment",
+            region=self.catchment.region,
+        )
+        Collection.objects.create(
+            name="Ratio No Collection Food",
+            catchment=no_coll_catchment,
+            waste_category=food_category,
+            collection_system=no_collection_system,
+            valid_from=date(2024, 1, 1),
+            publication_status="published",
+        )
+
+        ratio_response = self.client.get(
+            "/waste_collection/waste-atlas/api/waste-ratio/",
+            {"country": "DE", "year": 2024, "scope": "historical"},
+        )
+        system_response = self.client.get(
+            "/waste_collection/waste-atlas/api/biowaste-collection-system/",
+            {"country": "DE", "year": 2024, "scope": "historical"},
+        )
+
+        self.assertEqual(ratio_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(system_response.status_code, status.HTTP_200_OK)
+        row = next(
+            item
+            for item in ratio_response.data
+            if item["catchment_id"] == no_coll_catchment.id
+        )
+        self.assertIsNone(row["ratio"])
+        self.assertIsNone(row["bio_amount"])
+        self.assertIsNone(row["residual_amount"])
+        self.assertIs(row["no_collection"], True)
+        system_row = next(
+            item
+            for item in system_response.data
+            if item["catchment_id"] == no_coll_catchment.id
+        )
+        self.assertEqual(system_row["collection_system"], "No separate collection")
 
     def test_waste_ratio_ignores_point_in_time_population(self):
         """A stock observation does not substitute for the annual average."""

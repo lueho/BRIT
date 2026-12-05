@@ -2774,12 +2774,10 @@ var WasteAtlasChoropleth = (function () {
     wasteRatio: function (records) {
       return records.map(function (r) {
         var cls;
-        if (r.ratio === null) {
-          if (r.bio_amount === null && r.residual_amount !== null) {
-            cls = 'no_bio';
-          } else {
-            cls = null;
-          }
+        if (r.no_collection) {
+          cls = 'no_bio';
+        } else if (r.ratio === null) {
+          cls = null;
         } else if (r.ratio > 0.66) {
           cls = 'very_high';
         } else if (r.ratio > 0.50) {
