@@ -134,7 +134,7 @@ class SupportingCpvScopeTests(SupportingEvidenceFixture, APITestCase):
     def _rate(self, user=None, **params):
         if user is not None:
             self.client.force_login(user)
-        query = {"country": "DE", "year": 2024, **params}
+        query = {"country": "DE", "year": 2024, "rate_mode": "latest", **params}
         response = self.client.get(self.CONNECTION_RATE_ENDPOINT, query)
         if user is not None:
             self.client.logout()
