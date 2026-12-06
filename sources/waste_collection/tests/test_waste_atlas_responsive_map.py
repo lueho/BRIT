@@ -257,7 +257,7 @@ class WasteAtlasZoomControlMarkupTests(TestCase):
         self.assertIn('aria-current="page">Latest reported value', latest)
         self.assertIn('href="?year=2022"', latest)
         self.assertIn('"rateMode": "latest"', latest)
-        self.assertIn("Latest reported value; reporting years may differ.", latest)
+        self.assertIn("Latest reported value up to the selected year.", latest)
         self.assertNotIn('aria-label="Connection rate data"', self._render_generic())
 
     def test_zoom_handles_are_rendered_inside_the_map_container(self):

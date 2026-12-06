@@ -3166,7 +3166,7 @@ class ConnectionRateViewSetTests(APITestCase):
             ],
         )
 
-    def test_exact_mode_uses_matching_year_from_chain_not_future_observation(self):
+    def test_both_modes_use_matching_year_from_chain_not_future_observation(self):
         CollectionPropertyValue.objects.create(
             collection=self.previous_collection,
             property=self.prop,
@@ -3186,7 +3186,7 @@ class ConnectionRateViewSetTests(APITestCase):
 
         for mode, rate, reporting_year in (
             ("exact", 0.75, 2024),
-            ("latest", 0.95, 2025),
+            ("latest", 0.75, 2024),
         ):
             with self.subTest(mode=mode):
                 response = self.client.get(
@@ -3204,6 +3204,24 @@ class ConnectionRateViewSetTests(APITestCase):
                         }
                     ],
                 )
+
+    def test_latest_returns_no_rate_when_all_observations_are_newer(self):
+        response = self.client.get(
+            self.endpoint, {"country": "DE", "year": 2020, "rate_mode": "latest"}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data,
+            [
+                {
+                    "catchment_id": self.catchment.id,
+                    "connection_rate": None,
+                    "is_door_to_door": True,
+                    "reporting_year": None,
+                }
+            ],
+        )
 
     def test_rejects_invalid_rate_mode(self):
         response = self.client.get(

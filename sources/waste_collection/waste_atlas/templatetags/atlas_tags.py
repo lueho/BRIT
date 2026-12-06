@@ -185,7 +185,7 @@ def atlas_js_config(context, config_key):
     if rate_mode:
         config["rateMode"] = rate_mode
         if rate_mode == "latest":
-            note = "Latest reported value; reporting years may differ."
+            note = "Latest reported value up to the selected year."
             config["legendNote"] = "\n".join(
                 filter(None, (config.get("legendNote"), note))
             )

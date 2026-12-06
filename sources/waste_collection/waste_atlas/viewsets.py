@@ -965,7 +965,7 @@ def _collection_version_chains(collection_ids):
     return chains
 
 
-def _connection_rate_values(collection_ids, *, reporting_year=None, user=None):
+def _connection_rate_values(collection_ids, *, reporting_year, rate_mode, user=None):
     version_chains = _collection_version_chains(collection_ids)
     if not version_chains:
         return {}
@@ -980,8 +980,10 @@ def _connection_rate_values(collection_ids, *, reporting_year=None, user=None):
         property_id=CONNECTION_RATE_PROPERTY_ID,
         average__isnull=False,
     )
-    if reporting_year is not None:
+    if rate_mode == "exact":
         cpv_rows = cpv_rows.filter(year=reporting_year)
+    else:
+        cpv_rows = cpv_rows.filter(year__lte=reporting_year)
     cpv_rows = cpv_rows.values("id", "collection_id", "average", "year")
 
     values_by_collection_id = {}
@@ -993,11 +995,7 @@ def _connection_rate_values(collection_ids, *, reporting_year=None, user=None):
         latest = None
         for chain_id in chain_ids:
             for candidate in values_by_collection_id.get(chain_id, ()):
-                candidate_key = (
-                    candidate["year"] is not None,
-                    candidate["year"] or 0,
-                    candidate["id"],
-                )
+                candidate_key = (candidate["year"], candidate["id"])
                 if latest is None:
                     latest = candidate
                     latest_key = candidate_key
@@ -3870,8 +3868,8 @@ class ConnectionRateViewSet(WasteAtlasViewSet):
     - ``country``: ISO country code filter (default: ``DE``)
     - ``year``: Year of ``valid_from`` on the collection (default: ``2022``)
     - ``rate_mode``: ``exact`` (default) uses only measurements reported for
-      ``year``. ``latest`` uses the latest available measurement in the chain,
-      even if reported after ``year``. Neither mode changes collection selection.
+      ``year``. ``latest`` uses the latest measurement reported in or before
+      ``year``. Neither mode changes collection selection.
 
     Example::
 
@@ -3899,7 +3897,8 @@ class ConnectionRateViewSet(WasteAtlasViewSet):
         collection_ids = [row["collection_id"] for row in best.values()]
         rate_lookup = _connection_rate_values(
             collection_ids,
-            reporting_year=year if rate_mode == "exact" else None,
+            reporting_year=year,
+            rate_mode=rate_mode,
             user=request,
         )
 
