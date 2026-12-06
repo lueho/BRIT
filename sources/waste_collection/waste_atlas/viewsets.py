@@ -3458,7 +3458,7 @@ class WasteRatioViewSet(WasteAtlasViewSet):
     permission_classes = [permissions.AllowAny]
 
     def list(self, request):
-        """Return a JSON array of {catchment_id, bio_amount, residual_amount, ratio}."""
+        """Return catchment rows with amounts, ratio and no_collection status."""
         country, year = _parse_country_year(request)
         nuts_prefixes = _parse_nuts_prefixes(request)
         bio = {
@@ -3500,6 +3500,7 @@ class WasteRatioViewSet(WasteAtlasViewSet):
                     "bio_amount": b,
                     "residual_amount": r,
                     "ratio": ratio,
+                    "no_collection": bio_row.get("no_collection", False),
                     "uses_aggregated_amount": (
                         bio_row.get("value_source") == "acpv"
                         or residual_row.get("value_source") == "acpv"

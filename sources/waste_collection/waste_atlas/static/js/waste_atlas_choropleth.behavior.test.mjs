@@ -602,3 +602,19 @@ test("selector query string preserves an explicit blank scope", () => {
   assert.ok(blankTarget.searchParams.has("scope"));
   assert.equal(blankTarget.searchParams.get("scope"), "");
 });
+
+test("wasteRatio classifies no_collection from the explicit flag", () => {
+  const classified = sandbox.WasteAtlasChoropleth.transforms.wasteRatio([
+    { catchment_id: 1, ratio: null, bio_amount: null, residual_amount: 50, no_collection: false },
+    { catchment_id: 2, ratio: null, bio_amount: null, residual_amount: null, no_collection: true },
+    { catchment_id: 3, ratio: 0.6, bio_amount: 30, residual_amount: 20, no_collection: false },
+    { catchment_id: 4, ratio: null, bio_amount: null, residual_amount: 50 },
+  ]);
+  const byCatchment = Object.fromEntries(
+    classified.map((row) => [row.catchment_id, row._classified]),
+  );
+  assert.equal(byCatchment[1], null);
+  assert.equal(byCatchment[2], "no_bio");
+  assert.equal(byCatchment[3], "high");
+  assert.equal(byCatchment[4], null);
+});
