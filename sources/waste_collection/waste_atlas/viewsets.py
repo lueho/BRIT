@@ -965,7 +965,7 @@ def _collection_version_chains(collection_ids):
     return chains
 
 
-def _latest_connection_rate_values(collection_ids, user=None):
+def _connection_rate_values(collection_ids, *, reporting_year=None, user=None):
     version_chains = _collection_version_chains(collection_ids)
     if not version_chains:
         return {}
@@ -979,7 +979,10 @@ def _latest_connection_rate_values(collection_ids, user=None):
         collection_id__in=all_chain_ids,
         property_id=CONNECTION_RATE_PROPERTY_ID,
         average__isnull=False,
-    ).values("id", "collection_id", "average", "year")
+    )
+    if reporting_year is not None:
+        cpv_rows = cpv_rows.filter(year=reporting_year)
+    cpv_rows = cpv_rows.values("id", "collection_id", "average", "year")
 
     values_by_collection_id = {}
     for row in cpv_rows:
@@ -3859,13 +3862,16 @@ class ConnectionRateViewSet(WasteAtlasViewSet):
     """Return the connection rate for biowaste door-to-door collections (Karte 3).
 
     For each catchment, selects the primary biowaste/food-waste collection
-    (door-to-door preferred) and returns the latest connection rate from the
+    (door-to-door preferred) and reads connection rates from the
     collection's version chain.
 
     Supports query parameters:
 
     - ``country``: ISO country code filter (default: ``DE``)
     - ``year``: Year of ``valid_from`` on the collection (default: ``2022``)
+    - ``rate_mode``: ``exact`` (default) uses only measurements reported for
+      ``year``. ``latest`` uses the latest available measurement in the chain,
+      even if reported after ``year``. Neither mode changes collection selection.
 
     Example::
 
@@ -3878,6 +3884,9 @@ class ConnectionRateViewSet(WasteAtlasViewSet):
         """Return a JSON array with connection rate and reporting year."""
         country, year = _parse_country_year(request)
         nuts_prefixes = _parse_nuts_prefixes(request)
+        rate_mode = request.query_params.get("rate_mode", "exact")
+        if rate_mode not in {"exact", "latest"}:
+            raise ValidationError({"rate_mode": "Choose 'exact' or 'latest'."})
 
         best = _select_primary_collections(
             country,
@@ -3888,7 +3897,11 @@ class ConnectionRateViewSet(WasteAtlasViewSet):
         )
 
         collection_ids = [row["collection_id"] for row in best.values()]
-        rate_lookup = _latest_connection_rate_values(collection_ids, user=request)
+        rate_lookup = _connection_rate_values(
+            collection_ids,
+            reporting_year=year if rate_mode == "exact" else None,
+            user=request,
+        )
 
         data = []
         for cid, row in best.items():

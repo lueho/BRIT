@@ -3133,7 +3133,9 @@ class ConnectionRateViewSetTests(APITestCase):
         )
 
     def test_uses_latest_connection_rate_from_collection_version_chain(self):
-        response = self.client.get(self.endpoint, {"country": "DE", "year": 2024})
+        response = self.client.get(
+            self.endpoint, {"country": "DE", "year": 2024, "rate_mode": "latest"}
+        )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(
@@ -3147,6 +3149,69 @@ class ConnectionRateViewSetTests(APITestCase):
                 }
             ],
         )
+
+    def test_defaults_to_exact_reporting_year_without_fallback(self):
+        response = self.client.get(self.endpoint, {"country": "DE", "year": 2024})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data,
+            [
+                {
+                    "catchment_id": self.catchment.id,
+                    "connection_rate": None,
+                    "is_door_to_door": True,
+                    "reporting_year": None,
+                }
+            ],
+        )
+
+    def test_exact_mode_uses_matching_year_from_chain_not_future_observation(self):
+        CollectionPropertyValue.objects.create(
+            collection=self.previous_collection,
+            property=self.prop,
+            unit=self.unit,
+            year=2024,
+            average=75,
+            publication_status="published",
+        )
+        CollectionPropertyValue.objects.create(
+            collection=self.current_collection,
+            property=self.prop,
+            unit=self.unit,
+            year=2025,
+            average=95,
+            publication_status="published",
+        )
+
+        for mode, rate, reporting_year in (
+            ("exact", 0.75, 2024),
+            ("latest", 0.95, 2025),
+        ):
+            with self.subTest(mode=mode):
+                response = self.client.get(
+                    self.endpoint, {"country": "DE", "year": 2024, "rate_mode": mode}
+                )
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertEqual(
+                    response.data,
+                    [
+                        {
+                            "catchment_id": self.catchment.id,
+                            "connection_rate": rate,
+                            "is_door_to_door": True,
+                            "reporting_year": reporting_year,
+                        }
+                    ],
+                )
+
+    def test_rejects_invalid_rate_mode(self):
+        response = self.client.get(
+            self.endpoint, {"country": "DE", "year": 2024, "rate_mode": "unknown"}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("rate_mode", response.data)
 
     def test_mixed_door_to_door_and_bring_point_is_door_to_door(self):
         mixed_catchment = CollectionCatchment.objects.create(

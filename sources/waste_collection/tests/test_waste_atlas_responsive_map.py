@@ -225,14 +225,14 @@ class WasteAtlasZoomControlMarkupTests(TestCase):
             username="responsive-atlas-user",
         )
 
-    def _render_generic(self, config_key="orga_level"):
+    def _render_generic(self, config_key="orga_level", *, query=None):
         from sources.waste_collection.waste_atlas.views import AtlasMapView
 
-        request = RequestFactory().get("/")
+        request = RequestFactory().get("/", query or {})
         request.user = self.user
         page = {
             "region": "generic",
-            "theme": "orga_level",
+            "theme": config_key,
             "title": "Test map",
             "path": "map/test/",
             "name": "waste-atlas-test-map",
@@ -243,6 +243,22 @@ class WasteAtlasZoomControlMarkupTests(TestCase):
             "lock": False,
         }
         return AtlasMapView.as_view(page=page)(request).render().content.decode("utf-8")
+
+    def test_connection_rate_map_offers_latest_and_keeps_selected_year(self):
+        content = self._render_generic("connection_rate", query={"year": "2022"})
+        self.assertIn('aria-label="Connection rate data"', content)
+        self.assertIn('aria-current="page">Selected year only', content)
+        self.assertIn('href="?year=2022&amp;rate_mode=latest"', content)
+        self.assertIn('"rateMode": "exact"', content)
+
+        latest = self._render_generic(
+            "connection_rate", query={"year": "2022", "rate_mode": "latest"}
+        )
+        self.assertIn('aria-current="page">Latest reported value', latest)
+        self.assertIn('href="?year=2022"', latest)
+        self.assertIn('"rateMode": "latest"', latest)
+        self.assertIn("Latest reported value; reporting years may differ.", latest)
+        self.assertNotIn('aria-label="Connection rate data"', self._render_generic())
 
     def test_zoom_handles_are_rendered_inside_the_map_container(self):
         content = self._render_generic()
