@@ -180,6 +180,16 @@ def atlas_js_config(context, config_key):
     if collection_detail_category and not context.get("from_year"):
         config["collectionDetailCategory"] = collection_detail_category
 
+    config.pop("rateMode", None)
+    rate_mode = context.get("connection_rate_mode")
+    if rate_mode:
+        config["rateMode"] = rate_mode
+        if rate_mode == "latest":
+            note = "Latest reported value up to the selected year."
+            config["legendNote"] = "\n".join(
+                filter(None, (config.get("legendNote"), note))
+            )
+
     # Change maps compare category or numeric value differences client-side
     config.pop("changeMode", None)
     config.pop("fromYear", None)

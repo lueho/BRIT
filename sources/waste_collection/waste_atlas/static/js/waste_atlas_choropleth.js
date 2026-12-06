@@ -491,6 +491,7 @@ var WasteAtlasChoropleth = (function () {
     var nutsLevel = cfg.nutsLevel || 1;
     var nutsRegionUrl = '/maps/api/nuts_region/geojson/?levl_code=' + nutsLevel + '&cntr_code=' + cfg.country;
     var dataUrl = cfg.dataUrl + '?country=' + cfg.country + '&year=' + cfg.year + nutsSuffix + collectionYearSuffix + scopeSuffix;
+    if (cfg.rateMode === 'latest' && !cfg.changeMode) dataUrl += '&rate_mode=latest';
     var outlineUrl = cfg.outlineGeoJsonUrl
       ? cfg.outlineGeoJsonUrl + '?country=' + cfg.country + '&year=' + collectionYear + nutsSuffix + scopeSuffix
       : null;
@@ -1032,6 +1033,11 @@ var WasteAtlasChoropleth = (function () {
       var fromYear = selectedFromYear();
       var country = selectedRegion();
       var navigationTarget = _selectorNavigationTarget(url, year, fromYear, country, selectedScope());
+      if (url && options.rateMode && themeSelect.value === 'connection_rate' && !fromYear) {
+        // Reload the page so the server-rendered mode links use the new year.
+        navigationTarget = url + '?' + _selectorQueryString(year, fromYear, country, selectedScope());
+        if (options.rateMode === 'latest') navigationTarget += '&rate_mode=latest';
+      }
       if (navigationTarget && !disableNavigation) {
         window.location.href = navigationTarget;
         return;
@@ -3713,6 +3719,7 @@ var WasteAtlasChoropleth = (function () {
       if (cfg.changeMode && _lastLoadCfg) {
         return fileBase + '_change_' + _lastLoadCfg.fromYear + '_' + _lastLoadCfg.year;
       }
+      if (cfg.rateMode === 'latest') return fileBase + '_latest';
       return fileBase;
     }
 
@@ -3803,7 +3810,7 @@ var WasteAtlasChoropleth = (function () {
 
     initSelectorControls(function (country, year, _preserveScope, fromYear, replaceUrl, selectorUrl) {
       load(country, year, true, fromYear, replaceUrl, selectorUrl);
-    }, { useChangeUrls: !!cfg.changeMode, scope: cfg.scope });
+    }, { useChangeUrls: !!cfg.changeMode, scope: cfg.scope, rateMode: cfg.rateMode });
 
     var atlasControls = document.getElementById('atlas-controls');
     var atlasToggleMount = document.getElementById('atlas-map-tools') || atlasControls;
@@ -4105,7 +4112,7 @@ var WasteAtlasChoropleth = (function () {
       && String(loaded.nutsPrefix || '') === String(target.nutsPrefix || '')
       && String(loaded.nutsLevel || '') === String(target.nutsLevel || '');
     if (!sameRegion || years.indexOf(year) === -1) return '';
-    return target.base + year + '/';
+    return target.base + year + '/' + (loaded.rateMode === 'latest' ? '?rate_mode=latest' : '');
   }
 
   /**

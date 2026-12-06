@@ -100,6 +100,17 @@
                 <h3 class="atlas-side-group-title">Display</h3>
                 {# The renderer mounts quartile/conflict toggles here when the map offers them. #}
                 <div id="atlas-map-tools"></div>
+                {% if connection_rate_mode %}
+                  <div class="atlas-mode-toggle mt-2" role="group" aria-label="Connection rate data">
+                    {% if connection_rate_mode == "latest" %}
+                      <a class="atlas-mode" href="{{ connection_rate_exact_url }}">Selected year only</a>
+                      <span class="atlas-mode atlas-mode--active" aria-current="page">Latest reported value</span>
+                    {% else %}
+                      <span class="atlas-mode atlas-mode--active" aria-current="page">Selected year only</span>
+                      <a class="atlas-mode" href="{{ connection_rate_latest_url }}">Latest reported value</a>
+                    {% endif %}
+                  </div>
+                {% endif %}
               </div>
               {% if map_toggle_url %}
                 <div class="atlas-side-group">

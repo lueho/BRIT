@@ -333,6 +333,19 @@ class AtlasMapView(TemplateView):
             ",".join(collection_detail_categories_for_theme(page["theme"])) or None
         )
         ctx["atlas_active_theme"] = page["theme"]
+        if (
+            page["theme"] == "connection_rate"
+            and self.template_name == "waste_atlas/map.html"
+        ):
+            params = self.request.GET.copy()
+            ctx["connection_rate_mode"] = (
+                "latest" if params.get("rate_mode") == "latest" else "exact"
+            )
+            params["year"] = ctx["year"]
+            params.pop("rate_mode", None)
+            ctx["connection_rate_exact_url"] = f"?{params.urlencode()}"
+            params["rate_mode"] = "latest"
+            ctx["connection_rate_latest_url"] = f"?{params.urlencode()}"
         ctx.update(
             build_overview_directory_context(reverse, selected_region=selected_map_set)
         )
@@ -398,8 +411,14 @@ class AtlasMapView(TemplateView):
         permalink_years = (
             (page["year"],) if page.get("year_lock") else MAP_SELECTION_YEARS
         )
+        suffix = (
+            "?rate_mode=latest"
+            if self.page["theme"] == "connection_rate"
+            and self.request.GET.get("rate_mode") == "latest"
+            else ""
+        )
         return {
-            "atlas_permalink_url": f"{base}{year}/"
+            "atlas_permalink_url": f"{base}{year}/{suffix}"
             if year in permalink_years and self.shows_registered_region()
             else "",
             "atlas_permalink_base": base,
@@ -471,7 +490,10 @@ class AtlasPermalinkView(RedirectView):
         )
         if str(year) not in allowed_years:
             raise Http404(f"No waste atlas map for year {year}")
-        return f"{reverse(page['name'])}?{urlencode({'year': year})}"
+        params = {"year": year}
+        if theme == "connection_rate" and self.request.GET.get("rate_mode") == "latest":
+            params["rate_mode"] = "latest"
+        return f"{reverse(page['name'])}?{urlencode(params)}"
 
 
 class WasteAtlasOverviewView(TemplateView):
