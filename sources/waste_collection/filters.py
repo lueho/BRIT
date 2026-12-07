@@ -311,18 +311,17 @@ class NullableCollectionPropertyValueRangeFilter(NullableRangeFilter):
             .values("collection_id")
             .annotate(average_value=Avg("average"))
         )
+        if include_nulls:
+            out_of_range = averages.filter(
+                Q(average_value__lt=value_slice.start)
+                | Q(average_value__gt=value_slice.stop)
+            )
+            return qs.exclude(pk__in=out_of_range.values("collection_id"))
         matching = averages.filter(
             average_value__gte=value_slice.start,
             average_value__lte=value_slice.stop,
         )
-        predicate = Q(pk__in=matching.values("collection_id"))
-        if include_nulls:
-            predicate |= ~Q(
-                pk__in=averages.filter(average_value__isnull=False).values(
-                    "collection_id"
-                )
-            )
-        return qs.filter(predicate)
+        return qs.filter(pk__in=matching.values("collection_id"))
 
 
 class ConnectionRateFilter(NullableCollectionPropertyValueRangeFilter):
