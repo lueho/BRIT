@@ -807,6 +807,7 @@ class AdminSafetyTests(TestCase):
         self.assertEqual(event.action, "commented")
         self.assertEqual(ReviewAction.objects.count(), 1)
 
+    @patch.object(admin.site, "get_app_list", new=lambda *args, **kwargs: [])
     def test_group_activity_access_and_moderator_withdrawal_visibility(self):
         Source.objects.filter(pk=self.source.pk).update(publication_status="review")
         self.source.refresh_from_db()

@@ -34,12 +34,13 @@ class ProductionCacheLoggingSettingsTests(SimpleTestCase):
     def test_ignored_connection_error_is_emitted_to_production_log(self):
         completed = self.run_production_script(
             """
-import django
-django.setup()
+from django.conf import settings
 from django.core.cache import caches
+from django.utils.log import configure_logging
 from django_redis.exceptions import ConnectionInterrupted
 from unittest.mock import Mock
 
+configure_logging(settings.LOGGING_CONFIG, settings.LOGGING)
 cache = caches["default"]
 client = Mock()
 error = ConnectionInterrupted(None)

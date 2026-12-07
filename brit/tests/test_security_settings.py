@@ -19,8 +19,6 @@ class ProductionContentSecurityPolicyTests(SimpleTestCase):
     def test_report_only_policy_is_added_to_responses(self):
         completed = run_settings_probe(
             """
-import django
-django.setup()
 import brit.settings.heroku as h
 from django.http import HttpResponse
 from django.middleware.csp import ContentSecurityPolicyMiddleware
