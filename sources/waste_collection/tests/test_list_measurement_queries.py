@@ -1,7 +1,9 @@
 from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser, Permission, User
+from django.db import connection
 from django.test import RequestFactory, TestCase
+from django.test.utils import CaptureQueriesContext
 
 from materials.models import MaterialCategory
 from utils.object_management.models import ObjectEditorGrant, get_default_owner
@@ -181,6 +183,28 @@ class CollectionMeasurementQueryTestCase(TestCase):
             response = CollectionPublishedListView.as_view()(self.request(data))
         self.assertEqual(response.status_code, 200)
         return response.context_data
+
+    def test_initials_group_measurements_once_when_including_unknowns(self):
+        self.measurement(self.collection("Alpha"), 50)
+        self.collection("Bravo")
+        self.measurement(self.collection("Charlie"), 10)
+        self.measurement(self.collection("Delta"), 90)
+        self.measurement(self.collection("Echo"), 60, publication_status="private")
+        self.measurement(self.collection("Foxtrot"), 75)
+
+        with CaptureQueriesContext(connection) as queries:
+            context = self.list_response(self.ranges(connection_rate=(50, 75, True)))
+
+        self.assertEqual(
+            {item["letter"] for item in context["letter_index"] if item["enabled"]},
+            {"A", "B", "E", "F"},
+        )
+        (initials_sql,) = (
+            query["sql"]
+            for query in queries
+            if query["sql"].startswith("SELECT DISTINCT UPPER(SUBSTRING(")
+        )
+        self.assertEqual(initials_sql.count("HAVING"), 1)
 
     def test_material_joins_pagination_count_and_initials(self):
         MaterialCategory.objects.get_or_create(
