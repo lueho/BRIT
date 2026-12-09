@@ -5,7 +5,6 @@ import re
 import time
 from collections import defaultdict, namedtuple
 from datetime import date, timedelta
-from functools import lru_cache
 from io import BytesIO
 from unittest.mock import MagicMock, patch
 from urllib.parse import urlencode
@@ -6281,14 +6280,12 @@ class WasteAtlasMapPageSweepMixin:
 
     def setUp(self):
         super().setUp()
-        # Keep the real markup while reusing identical navigation formatting
-        # across this sweep's pages, whose selected region and theme vary.
+        # The sweeps exercise the rendered map config, not navigation markup.
         self.enterContext(
-            patch.object(
-                atlas_navigation,
-                "format_html",
-                lru_cache(maxsize=4096)(atlas_navigation.format_html),
-            )
+            patch.object(atlas_navigation, "_theme_option", new=lambda *args: "")
+        )
+        self.enterContext(
+            patch.object(atlas_navigation, "_region_group", new=lambda *args: "")
         )
 
     @classmethod

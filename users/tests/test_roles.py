@@ -33,7 +33,7 @@ def group_permissions(name):
     )
 
 
-class SyncRolesTests(TestCase):
+class SyncRolesProvisioningTests(TestCase):
     def test_dry_run_creates_no_groups_or_grants(self):
         for name in MANAGED_ROLES:
             Group.objects.filter(name=name).delete()
@@ -78,17 +78,6 @@ class SyncRolesTests(TestCase):
         member = User.objects.get(pk=member.pk)
         self.assertTrue(member.has_perm("waste_collection.access_analysis_api"))
 
-    def test_apply_revokes_unmanifested_analysis_api_capability(self):
-        run_sync("--apply")
-        registered = Group.objects.get(name="registered")
-        registered.permissions.add(permission_for(Collection, "access_analysis_api"))
-        run_sync("--apply")
-        registered = Group.objects.get(name="registered")
-        self.assertNotIn(
-            ("waste_collection", "access_analysis_api"),
-            group_permissions("registered"),
-        )
-
     def test_apply_does_not_grant_privileged_or_through_permissions(self):
         run_sync("--apply")
         registered = group_permissions("registered")
@@ -115,8 +104,33 @@ class SyncRolesTests(TestCase):
             )
         )
 
-    def test_apply_is_idempotent(self):
+    def test_missing_permission_row_fails_sync(self):
+        admin_perm = Permission.objects.get(
+            content_type=ContentType.objects.get_for_model(ReviewAction),
+            codename="administer_objects",
+        )
+        admin_perm.delete()
+        with self.assertRaises(CommandError) as caught:
+            run_sync("--apply")
+        self.assertIn("administer_objects", str(caught.exception))
+
+
+class SyncRolesTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
         run_sync("--apply")
+
+    def test_apply_revokes_unmanifested_analysis_api_capability(self):
+        registered = Group.objects.get(name="registered")
+        registered.permissions.add(permission_for(Collection, "access_analysis_api"))
+        run_sync("--apply")
+        registered = Group.objects.get(name="registered")
+        self.assertNotIn(
+            ("waste_collection", "access_analysis_api"),
+            group_permissions("registered"),
+        )
+
+    def test_apply_is_idempotent(self):
         snapshot = {
             name: set(
                 Group.objects.get(name=name).permissions.values_list("pk", flat=True)
@@ -137,7 +151,6 @@ class SyncRolesTests(TestCase):
         self.assertIn("registered", out)
 
     def test_apply_preserves_extra_grants_and_membership(self):
-        run_sync("--apply")
         registered = Group.objects.get(name="registered")
         extra = permission_for(SourceAuthor, "view_sourceauthor")
         registered.permissions.add(extra)
@@ -149,7 +162,6 @@ class SyncRolesTests(TestCase):
         self.assertIn(member, registered.user_set.all())
 
     def test_apply_revokes_unmanifested_privileged_grants(self):
-        run_sync("--apply")
         registered = Group.objects.get(name="registered")
         administer = Permission.objects.get(
             content_type=ContentType.objects.get_for_model(ReviewAction),
@@ -184,8 +196,6 @@ class SyncRolesTests(TestCase):
         )
 
     def test_check_denies_extraneous_grants_and_preserves_them(self):
-        Group.objects.filter(name="moderators").delete()
-        run_sync("--apply")
         registered = Group.objects.get(name="registered")
         extra = permission_for(SourceAuthor, "view_sourceauthor")
         registered.permissions.add(extra)
@@ -198,7 +208,6 @@ class SyncRolesTests(TestCase):
         self.assertIn(extra, registered.permissions.all())
 
     def test_check_detects_drift_without_writes(self):
-        run_sync("--apply")
         registered = Group.objects.get(name="registered")
         required = permission_for(Source, "change_source")
         registered.permissions.remove(required)
@@ -209,13 +218,3 @@ class SyncRolesTests(TestCase):
             required.pk,
             set(registered.permissions.values_list("pk", flat=True)),
         )
-
-    def test_missing_permission_row_fails_sync(self):
-        admin_perm = Permission.objects.get(
-            content_type=ContentType.objects.get_for_model(ReviewAction),
-            codename="administer_objects",
-        )
-        admin_perm.delete()
-        with self.assertRaises(CommandError) as caught:
-            run_sync("--apply")
-        self.assertIn("administer_objects", str(caught.exception))
