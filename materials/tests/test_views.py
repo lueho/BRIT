@@ -10017,7 +10017,9 @@ class MaterialsDetailViewEnrichmentTestCase(ViewWithPermissionsTestCase):
         self.assertContains(response, private_basis.name)
         self.assertContains(response, private_canonical.name)
 
-    def test_component_moderator_sees_private_classification_references(self):
+    def test_component_moderator_does_not_see_private_classification_references(
+        self,
+    ):
         private_basis = MaterialComponent.objects.create(
             owner=self.owner,
             name="Moderator Private Basis Component",
@@ -10041,8 +10043,69 @@ class MaterialsDetailViewEnrichmentTestCase(ViewWithPermissionsTestCase):
 
         response = self.get_detail("materialcomponent-detail", component)
 
-        self.assertContains(response, private_basis.name)
-        self.assertContains(response, private_canonical.name)
+        self.assertIsNone(response.context["basis_component"])
+        self.assertIsNone(response.context["canonical_component"])
+        self.assertNotContains(response, private_basis.name)
+        self.assertNotContains(response, private_canonical.name)
+
+    def test_component_moderator_sees_review_classification_references(self):
+        review_basis = MaterialComponent.objects.create(
+            owner=self.owner,
+            name="Moderator Review Basis Component",
+            publication_status="review",
+        )
+        review_canonical = MaterialComponent.objects.create(
+            owner=self.owner,
+            name="Moderator Review Canonical Component",
+            publication_status="review",
+        )
+        component = MaterialComponent.objects.create(
+            owner=self.owner,
+            name="Moderator Published Component With Review References",
+            publication_status="published",
+            basis_component=review_basis,
+            comparable_component=review_canonical,
+        )
+        permission = Permission.objects.get(codename="can_moderate_materialcomponent")
+        self.member.user_permissions.add(permission)
+        self.client.force_login(self.member)
+
+        response = self.get_detail("materialcomponent-detail", component)
+
+        self.assertEqual(response.context["basis_component"], review_basis)
+        self.assertEqual(response.context["canonical_component"], review_canonical)
+
+    def test_property_moderator_does_not_see_private_references(self):
+        private_basis = MaterialComponent.objects.create(
+            owner=self.owner,
+            name="Moderator Private Property Basis Component",
+            publication_status="private",
+        )
+        private_canonical = MaterialProperty.objects.create(
+            owner=self.owner,
+            name="Moderator Private Canonical Property",
+            publication_status="private",
+        )
+        prop = MaterialProperty.objects.create(
+            owner=self.owner,
+            name="Moderator Published Property With Private References",
+            publication_status="published",
+            default_basis_component=private_basis,
+            comparable_property=private_canonical,
+        )
+        for codename in (
+            "can_moderate_materialcomponent",
+            "can_moderate_materialproperty",
+        ):
+            self.member.user_permissions.add(Permission.objects.get(codename=codename))
+        self.client.force_login(self.member)
+
+        response = self.get_detail("materialproperty-detail", prop)
+
+        self.assertIsNone(response.context["basis_component"])
+        self.assertIsNone(response.context["canonical_property"])
+        self.assertNotContains(response, private_basis.name)
+        self.assertNotContains(response, private_canonical.name)
 
     def test_component_detail_hides_private_derived_and_comparable_components_for_anonymous(
         self,

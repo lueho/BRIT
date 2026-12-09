@@ -37,7 +37,7 @@ from utils.object_management.access import (
     UserCreatedObjectReadAccessMixin,
     UserOwnsObjectMixin,
 )
-from utils.object_management.models import ReviewAction, UserCreatedObject
+from utils.object_management.models import ReviewAction
 from utils.object_management.permissions import (
     filter_queryset_for_user,
     get_object_policy,
@@ -171,15 +171,7 @@ def _capped_related(queryset):
 def _visible_or_none(model, obj, user):
     if obj is None:
         return None
-    queryset = model.objects.filter(pk=obj.pk)
-    visible = filter_queryset_for_user(queryset, user).first()
-    if (
-        visible is None
-        and obj.publication_status == UserCreatedObject.STATUS_PRIVATE
-        and user_is_moderator_for_model(user, model)
-    ):
-        return queryset.first()
-    return visible
+    return filter_queryset_for_user(model.objects.filter(pk=obj.pk), user).first()
 
 
 class MaterialsExplorerView(TemplateView):
