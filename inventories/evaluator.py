@@ -16,6 +16,7 @@ or looked up in a lookup table (optionally with time and component dimensions).
 
 import math
 from dataclasses import dataclass
+from decimal import Decimal
 
 from django.core.exceptions import ImproperlyConfigured
 from django.db import models
@@ -278,13 +279,17 @@ def _is_temporal_lookup(lookup_factor):
     )
 
 
+def _is_numeric_value(value):
+    return isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
+
+
 def _normalize_lookup_value(value):
     """Normalize a feature attribute or JSON lookup key value for exact matching."""
     if value is None:
         return None
     if isinstance(value, bool):
         return ("bool", value)
-    if isinstance(value, (int, float)):
+    if _is_numeric_value(value):
         return ("num", float(value))
     text = str(value).strip()
     lowered = text.lower()
@@ -310,25 +315,33 @@ def _numeric_lookup_value(value):
 
 def _index_lookup_entries(lookup_factor):
     exact_index = {}
-    numeric_index = {}
+    parsed_entries = []
     for entry in lookup_factor.entries:
         exact_key = tuple(_normalize_lookup_value(v) for v in entry.key)
-        exact_index.setdefault(exact_key, []).append(entry)
         numeric_key = tuple(_numeric_lookup_value(v) for v in entry.key)
-        numeric_index.setdefault(numeric_key, []).append(entry)
-    return exact_index, numeric_index
+        exact_index.setdefault(exact_key, []).append(entry)
+        parsed_entries.append((exact_key, numeric_key, entry))
+    return exact_index, parsed_entries
 
 
 def _match_lookup_entries(index_pair, attrs, key_columns):
-    exact_index, numeric_index = index_pair
+    exact_index, parsed_entries = index_pair
     raw_values = [attrs.get(c) for c in key_columns]
     exact_key = tuple(_normalize_lookup_value(v) for v in raw_values)
     matched = exact_index.get(exact_key)
     if matched is not None:
         return matched
-    if any(isinstance(v, (int, float)) and not isinstance(v, bool) for v in raw_values):
-        return numeric_index.get(exact_key, [])
-    return []
+    is_num = [_is_numeric_value(v) for v in raw_values]
+    if not any(is_num):
+        return []
+    return [
+        entry
+        for entry_exact, entry_num, entry in parsed_entries
+        if all(
+            (entry_num[i] if is_num[i] else entry_exact[i]) == exact_key[i]
+            for i in range(len(exact_key))
+        )
+    ]
 
 
 def _chain(spec):

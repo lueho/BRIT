@@ -734,6 +734,29 @@ class StreamTemplateTestCase(Step2TestBase):
             [25.0],
         )
 
+        # Mixed text-code + Decimal key must match exact text and numeric Decimal.
+        mixed_lf = LookupFactor(
+            symbol="mixed_factor",
+            key_columns=("code", "size"),
+            entries=(
+                LookupEntrySpec(key=("001", "2"), value=15.0),
+                LookupEntrySpec(key=("1", "2"), value=30.0),
+            ),
+            unit="kg / year",
+        )
+        mixed_idx = _index_lookup_entries(mixed_lf)
+        self.assertEqual(
+            [
+                e.value
+                for e in _match_lookup_entries(
+                    mixed_idx,
+                    {"code": "001", "size": Decimal("2.00")},
+                    ("code", "size"),
+                )
+            ],
+            [15.0],
+        )
+
     def test_seasonal_lookup_uses_default_value_when_feature_misses(self):
         table = FactorLookupTable.objects.create(
             owner=self.user,
