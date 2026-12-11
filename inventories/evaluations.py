@@ -180,7 +180,9 @@ class ScenarioResult:
                 raw_datasets.append(d)
         datasets = []
         for d in raw_datasets:
-            aligned_data = {label: d["data"].get(label, 0.0) for label in ordered_labels}
+            aligned_data = {
+                label: d["data"].get(label, 0.0) for label in ordered_labels
+            }
             datasets.append(
                 DataSet(label=d["label"], data=aligned_data, unit=d["unit"])
             )
