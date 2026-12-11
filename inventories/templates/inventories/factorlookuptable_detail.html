@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% load moderation_tags %}
+{% block title %}BRIT | Lookup Table | {{ object.name }}{% endblock title %}
+{% block content %}
+  {% object_policy object as policy %}
+  <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <div>
+      <h2 class="mb-1">{{ object.name }}</h2>
+      <span class="text-muted">Keys: <code>{{ object.key_columns|join:", " }}</code> · Unit: {{ object.unit|default:"—" }}</span>
+    </div>
+    <div class="d-flex gap-2">
+      {% if policy.can_edit %}
+        <a href="{% url 'factorlookuptable-update' object.pk %}" class="btn btn-outline-primary btn-sm">Edit</a>
+      {% endif %}
+      <a href="{% url 'factorlookuptable-list' %}" class="btn btn-outline-secondary btn-sm">Back to list</a>
+    </div>
+  </div>
+  <div class="card shadow-sm mb-4">
+    <div class="card-header"><strong>Entries</strong></div>
+    <div class="card-body">
+      <div class="table-responsive">
+        <table class="table table-sm">
+          <thead>
+            <tr>
+              <th>Key</th>
+              <th>Timestep</th>
+              <th>Component</th>
+              <th>Value</th>
+              <th>Std. dev.</th>
+              {% if policy.can_edit %}<th></th>{% endif %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for entry in entries %}
+              <tr>
+                <td><code>{{ entry.key }}</code></td>
+                <td>{{ entry.timestep|default:"—" }}</td>
+                <td>{{ entry.component|default:"—" }}</td>
+                <td>{{ entry.value|floatformat:"-3g" }}</td>
+                <td>{% if entry.standard_deviation is not None %}{{ entry.standard_deviation|floatformat:"-3g" }}{% else %}—{% endif %}</td>
+                {% if policy.can_edit %}
+                  <td>
+                    <form method="post" action="{% url 'factorlookuptable-remove-entry' object.pk entry.pk %}" class="m-0">
+                      {% csrf_token %}
+                      <button type="submit" class="btn btn-sm btn-outline-danger">Remove</button>
+                    </form>
+                  </td>
+                {% endif %}
+              </tr>
+            {% empty %}
+              <tr><td colspan="6" class="text-muted">No entries yet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if policy.can_edit %}
+        <form method="post" action="{% url 'factorlookuptable-add-entry' object.pk %}" class="row g-2 align-items-end mt-2">
+          {% csrf_token %}
+          <div class="col-md-3">
+            <label class="form-label small" for="id_key_values">Key values ({{ object.key_columns|join:", " }})</label>
+            <input type="text" name="key_values" id="id_key_values" class="form-control form-control-sm" required>
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small" for="id_entry_value">Value</label>
+            <input type="number" step="any" name="value" id="id_entry_value" class="form-control form-control-sm" required>
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small" for="id_entry_std">Std. dev.</label>
+            <input type="number" step="any" name="standard_deviation" id="id_entry_std" class="form-control form-control-sm">
+          </div>
+          {% if available_timesteps %}
+            <div class="col-md-2">
+              <label class="form-label small" for="id_entry_ts">Timestep</label>
+              <select name="timestep" id="id_entry_ts" class="form-select form-select-sm">
+                <option value="">—</option>
+                {% for ts in available_timesteps %}<option value="{{ ts.pk }}">{{ ts.name }}</option>{% endfor %}
+              </select>
+            </div>
+          {% endif %}
+          <div class="col-md-2">
+            <label class="form-label small" for="id_entry_comp">Component</label>
+            <select name="component" id="id_entry_comp" class="form-select form-select-sm">
+              <option value="">—</option>
+              {% for comp in available_components %}<option value="{{ comp.pk }}">{{ comp.name }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-md-1">
+            <button type="submit" class="btn btn-primary btn-sm w-100">Add</button>
+          </div>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+{% endblock content %}

@@ -81,7 +81,8 @@ class Distribution:
         for share in self.shares:
             if share.timestep.id not in sets:
                 sets[share.timestep.id] = {}
-            sets[share.timestep.id][share.component.id] = share.value
+            component_id = share.component.id if share.component is not None else None
+            sets[share.timestep.id][component_id] = share.value
         for timestep_id, set_content in sets.items():
             new_set = {"timestep": timestep_id, "shares": []}
             for component_id, value in set_content.items():

@@ -1,19 +1,28 @@
+from django import forms
 from django.forms import HiddenInput
 from django.utils.html import escape
 from django_tomselect.forms import TomSelectConfig, TomSelectModelChoiceField
 from django_tomselect.widgets import TomSelectModelWidget
 
+from bibliography.models import Source
 from distributions.models import TemporalDistribution
-from maps.models import GeoDataset
+from maps.models import GeoDataset, Region
 from maps.views import CatchmentAutocompleteView
-from materials.models import SampleSeries
+from materials.models import Material, SampleSeries
 from utils.forms import (
     ModalModelFormMixin,
     SimpleModelForm,
     UserCreatedObjectFormMixin,
 )
 
-from .models import Scenario, ScenarioInventoryConfiguration
+from .models import (
+    FactorLookupTable,
+    InventoryFactor,
+    Scenario,
+    ScenarioInventoryConfiguration,
+    StreamTemplate,
+    TemporalProfile,
+)
 
 
 class SeasonalDistributionModelForm(SimpleModelForm):
@@ -202,3 +211,124 @@ class ScenarioInventoryConfigurationUpdateForm(ScenarioInventoryConfigurationFor
         )
         self.fields["inventory_algorithm"].initial = algorithm
         self.fields["inventory_algorithm"].widget.initial_instance = algorithm
+
+
+class InventoryFactorForm(UserCreatedObjectFormMixin, SimpleModelForm):
+    class Meta:
+        model = InventoryFactor
+        fields = [
+            "name",
+            "symbol",
+            "value",
+            "standard_deviation",
+            "unit",
+            "material",
+            "region",
+            "source",
+            "source_note",
+            "description",
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["material"].queryset = Material.objects.order_by("name")
+        self.fields["region"].queryset = Region.objects.order_by("name")
+        self.fields["source"].queryset = Source.objects.order_by("title")
+
+
+class FactorLookupTableForm(UserCreatedObjectFormMixin, SimpleModelForm):
+    key_columns = forms.CharField(
+        label="Key columns",
+        help_text="Comma-separated feature column names (e.g. genus or culture_1, growth_period).",
+    )
+
+    class Meta:
+        model = FactorLookupTable
+        fields = [
+            "name",
+            "key_columns",
+            "unit",
+            "temporal_distribution",
+            "default_value",
+            "default_standard_deviation",
+            "material",
+            "source",
+            "description",
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["material"].queryset = Material.objects.order_by("name")
+        self.fields["source"].queryset = Source.objects.order_by("title")
+        if (
+            self.instance
+            and self.instance.pk
+            and isinstance(self.instance.key_columns, list)
+        ):
+            self.initial["key_columns"] = ", ".join(self.instance.key_columns)
+
+    def clean_key_columns(self):
+        raw = self.cleaned_data.get("key_columns", "")
+        cols = [col.strip() for col in raw.split(",") if col.strip()]
+        if not cols:
+            raise forms.ValidationError("Provide at least one key column name.")
+        return cols
+
+    def clean_temporal_distribution(self):
+        new_dist = self.cleaned_data.get("temporal_distribution")
+        if (
+            self.instance
+            and self.instance.pk
+            and new_dist != self.instance.temporal_distribution
+            and self.instance.entries.filter(timestep__isnull=False).exists()
+        ):
+            raise forms.ValidationError(
+                "Remove existing timestep entries before changing the temporal distribution."
+            )
+        return new_dist
+
+
+class TemporalProfileForm(UserCreatedObjectFormMixin, SimpleModelForm):
+    class Meta:
+        model = TemporalProfile
+        fields = [
+            "name",
+            "temporal_distribution",
+            "material",
+            "source",
+            "description",
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["material"].queryset = Material.objects.order_by("name")
+        self.fields["source"].queryset = Source.objects.order_by("title")
+
+    def clean_temporal_distribution(self):
+        new_dist = self.cleaned_data.get("temporal_distribution")
+        if (
+            self.instance
+            and self.instance.pk
+            and new_dist != self.instance.temporal_distribution
+            and self.instance.shares.exists()
+        ):
+            raise forms.ValidationError(
+                "Remove existing shares before changing the temporal distribution."
+            )
+        return new_dist
+
+
+class StreamTemplateForm(UserCreatedObjectFormMixin, SimpleModelForm):
+    class Meta:
+        model = StreamTemplate
+        fields = [
+            "name",
+            "description",
+            "material",
+            "source",
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["material"].queryset = Material.objects.order_by("name")
+        self.fields["source"].queryset = Source.objects.order_by("title")

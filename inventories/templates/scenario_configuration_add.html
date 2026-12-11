@@ -79,26 +79,89 @@
             if (!rows) {
                 return;
             }
+            const libOptions = libraryFactors
+                .map(f => `<option value="${f.id}" data-symbol="${escapeHtml(f.symbol)}" data-unit="${escapeHtml(f.unit)}">${escapeHtml(f.name)} (${escapeHtml(f.value)} ${escapeHtml(f.unit)})</option>`)
+                .join("");
+            const lookupOptions = lookupTables
+                .map(t => `<option value="${t.id}" data-unit="${escapeHtml(t.unit)}">${escapeHtml(t.name)} [${escapeHtml((t.key_columns || []).join(", "))}]</option>`)
+                .join("");
+            const colOptions = numericColumns
+                .map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
+                .join("");
             const row = document.createElement("div");
-            row.className = "kwarg-row form-row mb-2";
+            row.className = "kwarg-row form-row mb-2 align-items-center";
             row.innerHTML = `
+                <select class="form-control kwarg-origin" name="kwarg_origin">
+                    <option value="manual">Manual value</option>
+                    ${libOptions ? '<option value="library">Factor library</option>' : ''}
+                    ${lookupOptions ? '<option value="lookup_table">Lookup table</option>' : ''}
+                    ${colOptions ? '<option value="feature_column">Feature column</option>' : ''}
+                </select>
                 <input type="text" class="form-control" name="kwarg_name"
                        placeholder="Factor name (e.g. area_yield)" maxlength="28"
                        pattern="[A-Za-z_]\\w{0,27}" required>
-                <input type="number" step="any" class="form-control" name="kwarg_value"
+                <input type="number" step="any" class="form-control kwarg-manual-field" name="kwarg_value"
                        placeholder="Value" required>
-                <input type="number" step="any" class="form-control" name="kwarg_standard_deviation"
+                <input type="number" step="any" class="form-control kwarg-manual-field" name="kwarg_standard_deviation"
                        placeholder="Std. dev. (optional)">
-                <input type="text" class="form-control" name="kwarg_unit"
+                <select class="form-control kwarg-library-field" name="kwarg_library_factor" hidden>
+                    <option value="">-- choose library factor --</option>${libOptions}
+                </select>
+                <select class="form-control kwarg-lookup-field" name="kwarg_lookup_table" hidden>
+                    <option value="">-- choose lookup table --</option>${lookupOptions}
+                </select>
+                <select class="form-control kwarg-column-field" name="kwarg_feature_column" hidden>
+                    <option value="">-- choose numeric column --</option>${colOptions}
+                </select>
+                <input type="text" class="form-control kwarg-unit-field" name="kwarg_unit"
                        placeholder="Unit (e.g. kg / year, percent)" maxlength="40">
                 <button type="button" class="btn btn-outline-danger remove-kwarg">Remove</button>
             `;
+            const originSelect = row.querySelector(".kwarg-origin");
+            const nameInput = row.querySelector('input[name="kwarg_name"]');
+            const valueInput = row.querySelector('input[name="kwarg_value"]');
+            const stdInput = row.querySelector('input[name="kwarg_standard_deviation"]');
+            const libSelect = row.querySelector(".kwarg-library-field");
+            const lookupSelect = row.querySelector(".kwarg-lookup-field");
+            const colSelect = row.querySelector(".kwarg-column-field");
+            const unitInput = row.querySelector(".kwarg-unit-field");
+
+            function syncOrigin() {
+                const origin = originSelect.value;
+                const isManual = origin === "manual";
+                const isLib = origin === "library";
+                const isLookup = origin === "lookup_table";
+                const isCol = origin === "feature_column";
+                valueInput.hidden = !isManual;
+                valueInput.required = isManual;
+                stdInput.hidden = !isManual;
+                libSelect.hidden = !isLib;
+                libSelect.required = isLib;
+                lookupSelect.hidden = !isLookup;
+                lookupSelect.required = isLookup;
+                colSelect.hidden = !isCol;
+                colSelect.required = isCol;
+                unitInput.hidden = isLib || isLookup;
+            }
+            originSelect.addEventListener("change", syncOrigin);
+            libSelect.addEventListener("change", () => {
+                const opt = libSelect.selectedOptions[0];
+                if (opt && opt.dataset.symbol && !nameInput.value) {
+                    nameInput.value = opt.dataset.symbol;
+                }
+            });
+            colSelect.addEventListener("change", () => {
+                if (colSelect.value && !nameInput.value) {
+                    nameInput.value = colSelect.value;
+                }
+            });
+            syncOrigin();
+
             if (preset) {
-                const inputs = row.querySelectorAll("input");
-                inputs[0].value = preset.name;
-                inputs[1].value = preset.value;
-                inputs[2].value = preset.standardDeviation ?? "";
-                inputs[3].value = preset.unit ?? "";
+                nameInput.value = preset.name;
+                valueInput.value = preset.value;
+                stdInput.value = preset.standardDeviation ?? "";
+                unitInput.value = preset.unit ?? "";
             }
             row.querySelector(".remove-kwarg").addEventListener("click", () => row.remove());
             rows.appendChild(row);
@@ -160,6 +223,41 @@
 
         let numericColumns = [];
         let filterOperators = [];
+        let libraryFactors = [];
+        let lookupTables = [];
+        let temporalProfiles = [];
+        let compositionGroups = [];
+
+        function renderTemporalAndComposition() {
+            let html = "";
+            if (temporalProfiles.length) {
+                const opts = temporalProfiles
+                    .map(p => `<option value="${p.id}">${escapeHtml(p.name)}</option>`)
+                    .join("");
+                html += `
+                    <div class="form-group">
+                        <label for="id_temporal_profile">Temporal profile (optional)</label>
+                        <select id="id_temporal_profile" class="select form-control" name="temporal_profile">
+                            <option value="">-- none --</option>${opts}
+                        </select>
+                    </div>
+                `;
+            }
+            if (compositionGroups.length) {
+                const opts = compositionGroups
+                    .map(g => `<option value="${g.id}">${escapeHtml(g.name)}</option>`)
+                    .join("");
+                html += `
+                    <div class="form-group">
+                        <label for="id_composition_group">Composition group (optional)</label>
+                        <select id="id_composition_group" class="select form-control" name="composition_group">
+                            <option value="">-- none --</option>${opts}
+                        </select>
+                    </div>
+                `;
+            }
+            return html;
+        }
 
         function renderBaseColumn(baseKind) {
             if (baseKind !== "column_sum") {
@@ -243,7 +341,8 @@
                     <code>kg / hectare / year</code>.</p>
                 ${renderPresetPicker(baseKind)}
                 <div id="kwargRows"></div>
-                <button type="button" id="addKwarg" class="btn btn-outline-primary">Add factor</button>
+                <button type="button" id="addKwarg" class="btn btn-outline-primary mb-3">Add factor</button>
+                ${renderTemporalAndComposition()}
             `;
             document.getElementById("addKwarg").addEventListener("click", () => addKwargRow());
             const filterColumn = document.getElementById("id_filter_column");
@@ -295,6 +394,10 @@
             datasetColumns = data.columns || [];
             numericColumns = data.numeric_columns || [];
             filterOperators = data.filter_operators || [];
+            libraryFactors = data.library_factors || [];
+            lookupTables = data.lookup_tables || [];
+            temporalProfiles = data.temporal_profiles || [];
+            compositionGroups = data.composition_groups || [];
             genericFunctions = data.functions || [];
             const generic = genericFunctions;
             const registered = data.algorithms || [];
