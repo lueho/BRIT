@@ -14,6 +14,7 @@ read from material properties or compositions, read from a per-feature column,
 or looked up in a lookup table (optionally with time and component dimensions).
 """
 
+import math
 from dataclasses import dataclass
 
 from django.core.exceptions import ImproperlyConfigured
@@ -291,6 +292,12 @@ def _normalize_lookup_value(value):
         return ("bool", True)
     if lowered == "false":
         return ("bool", False)
+    try:
+        num = float(text)
+        if math.isfinite(num):
+            return ("num", num)
+    except ValueError:
+        pass
     return ("str", text)
 
 
@@ -346,6 +353,16 @@ def _evaluate_per_feature(spec, catchment_geom):
     )
 
     scalar_factors = _chain(spec)
+    scalar_factors_no_std = [
+        {**f, "standard_deviation": None} for f in scalar_factors
+    ]
+    shared_rel_variance = 0.0
+    shared_has_deviation = False
+    for f in scalar_factors:
+        if f["standard_deviation"] is not None:
+            shared_has_deviation = True
+            if f["value"]:
+                shared_rel_variance += (f["standard_deviation"] / f["value"]) ** 2
     base_unit = chain_base_unit(base_kind, spec.base_unit)
     unit_sample_factors = [
         *scalar_factors,
@@ -416,6 +433,7 @@ def _evaluate_per_feature(spec, catchment_geom):
         total_base_raw += feature_base
 
         per_feature_factors = list(scalar_factors)
+        per_feature_indep_factors = list(scalar_factors_no_std)
         for cf in spec.column_factors:
             raw_col = attrs.get(cf.column)
             try:
@@ -424,14 +442,14 @@ def _evaluate_per_feature(spec, catchment_geom):
                 raise ImproperlyConfigured(
                     f"Column '{cf.column}' is not numeric."
                 ) from None
-            per_feature_factors.append(
-                {
-                    "name": cf.symbol,
-                    "value": col_val,
-                    "standard_deviation": None,
-                    "unit": cf.unit or "",
-                }
-            )
+            col_factor = {
+                "name": cf.symbol,
+                "value": col_val,
+                "standard_deviation": None,
+                "unit": cf.unit or "",
+            }
+            per_feature_factors.append(col_factor)
+            per_feature_indep_factors.append(col_factor)
 
         for lf, idx in scalar_lookup_indices:
             norm_key = tuple(
@@ -456,14 +474,14 @@ def _evaluate_per_feature(spec, catchment_geom):
             else:
                 val = 0.0
                 std = None
-            per_feature_factors.append(
-                {
-                    "name": lf.symbol,
-                    "value": val,
-                    "standard_deviation": std,
-                    "unit": lf.unit or "",
-                }
-            )
+            lookup_term = {
+                "name": lf.symbol,
+                "value": val,
+                "standard_deviation": std,
+                "unit": lf.unit or "",
+            }
+            per_feature_factors.append(lookup_term)
+            per_feature_indep_factors.append(lookup_term)
 
         if temporal_lookup is not None:
             norm_key = tuple(
@@ -471,34 +489,52 @@ def _evaluate_per_feature(spec, catchment_geom):
                 for c in temporal_lookup.key_columns
             )
             matched_entries = temporal_lookup_index.get(norm_key, [])
+            if not matched_entries and temporal_lookup.default_value is not None:
+                matched_entries = [
+                    LookupEntrySpec(
+                        key=norm_key,
+                        value=temporal_lookup.default_value,
+                        standard_deviation=temporal_lookup.default_standard_deviation,
+                    )
+                ]
             feature_prod = 0.0
             feature_var = 0.0
+            feature_indep_var = 0.0
             feature_has_dev = False
+            feature_has_indep_dev = False
             for entry in matched_entries:
-                entry_factors = [
-                    *per_feature_factors,
-                    {
-                        "name": temporal_lookup.symbol,
-                        "value": float(entry.value),
-                        "standard_deviation": abs(float(entry.standard_deviation))
-                        if entry.standard_deviation
-                        else None,
-                        "unit": temporal_lookup.unit or "",
-                    },
-                ]
+                entry_term = {
+                    "name": temporal_lookup.symbol,
+                    "value": float(entry.value),
+                    "standard_deviation": abs(float(entry.standard_deviation))
+                    if entry.standard_deviation
+                    else None,
+                    "unit": temporal_lookup.unit or "",
+                }
+                entry_factors = [*per_feature_factors, entry_term]
+                entry_indep_factors = [*per_feature_indep_factors, entry_term]
                 entry_prod, _ = InventoryAlgorithms._production(
                     feature_base, base_unit, entry_factors
                 )
                 entry_dev = InventoryAlgorithms._production_deviation(
                     feature_base, base_unit, entry_factors
                 )
+                entry_indep_dev = InventoryAlgorithms._production_deviation(
+                    feature_base, base_unit, entry_indep_factors
+                )
                 feature_prod += entry_prod
                 if entry_dev is not None:
                     feature_has_dev = True
                     feature_var += entry_dev**2
+                if entry_indep_dev is not None:
+                    feature_has_indep_dev = True
+                    feature_indep_var += entry_indep_dev**2
                 if distribution is not None and entry.timestep is not None:
                     distribution.add_share(entry.timestep, entry.component, entry_prod)
             feature_dev = feature_var**0.5 if feature_has_dev else None
+            feature_indep_dev = (
+                feature_indep_var**0.5 if feature_has_indep_dev else None
+            )
         else:
             feature_prod, _ = InventoryAlgorithms._production(
                 feature_base, base_unit, per_feature_factors
@@ -506,11 +542,14 @@ def _evaluate_per_feature(spec, catchment_geom):
             feature_dev = InventoryAlgorithms._production_deviation(
                 feature_base, base_unit, per_feature_factors
             )
+            feature_indep_dev = InventoryAlgorithms._production_deviation(
+                feature_base, base_unit, per_feature_indep_factors
+            )
 
         total_production += feature_prod
-        if feature_dev is not None:
+        if feature_indep_dev is not None:
             has_deviation = True
-            total_variance += feature_dev**2
+            total_variance += feature_indep_dev**2
 
         feature = {"geom": geom, "production": feature_prod}
         if base_kind == BaseKind.AREA:
@@ -553,8 +592,11 @@ def _evaluate_per_feature(spec, catchment_geom):
         "features": features,
         "geom_type": geom_type,
     }
-    if has_deviation:
-        _append_deviation(result, total_variance**0.5, unit)
+    if has_deviation or shared_has_deviation:
+        correlated_variance = (total_production**2) * shared_rel_variance
+        _append_deviation(
+            result, (total_variance + correlated_variance) ** 0.5, unit
+        )
     return result
 
 
