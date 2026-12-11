@@ -497,9 +497,7 @@ def _evaluate_per_feature(spec, catchment_geom):
                     feature_has_dev = True
                     feature_var += entry_dev**2
                 if distribution is not None and entry.timestep is not None:
-                    comp = entry.component or spec.material
-                    if comp is not None:
-                        distribution.add_share(entry.timestep, comp, entry_prod)
+                    distribution.add_share(entry.timestep, entry.component, entry_prod)
             feature_dev = feature_var**0.5 if feature_has_dev else None
         else:
             feature_prod, _ = InventoryAlgorithms._production(
@@ -616,12 +614,12 @@ def _apply_temporal_and_composition(spec, result):
                             * total_production,
                         )
             result["aggregated_distributions"].append(distribution.serialize())
-        elif spec.material is not None:
+        else:
             distribution = Distribution(temporal_dist, name="Seasonal production")
             for share_spec in profile.shares:
                 distribution.add_share(
                     share_spec.timestep,
-                    spec.material,
+                    None,
                     float(share_spec.share) * total_production,
                 )
             result["aggregated_distributions"].append(distribution.serialize())

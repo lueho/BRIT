@@ -484,8 +484,8 @@ class TemporalProfileAndCompositionTestCase(Step2TestBase):
         self.assertEqual(dist["name"], "Seasonal production")
         self.assertEqual(dist["distribution"], self.months_dist.id)
         shares = distribution_share_map(dist)
-        self.assertAlmostEqual(shares[(self.jan.id, self.material.id)], 30.0)
-        self.assertAlmostEqual(shares[(self.feb.id, self.material.id)], 20.0)
+        self.assertAlmostEqual(shares[(self.jan.id, None)], 30.0)
+        self.assertAlmostEqual(shares[(self.feb.id, None)], 20.0)
 
         # Editing the profile invalidates the scenario.
         self.set_status(ScenarioStatus.Status.FINISHED)

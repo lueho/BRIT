@@ -164,12 +164,13 @@ class ScenarioResult:
         datasets = []
         for layer in self.layers:
             agg_dist = layer.layeraggregateddistribution_set.filter(
-                name="Seasonal production per component"
+                name__in=("Seasonal production per component", "Seasonal production")
             ).first()
             if agg_dist is None:
                 continue
             for d in agg_dist.serialized:
-                d["label"] = f"{layer.feedstock.name}: {d['label']}"
+                if d["label"] != layer.feedstock.name:
+                    d["label"] = f"{layer.feedstock.name}: {d['label']}"
                 datasets.append(DataSet(**d))
         return datasets
 
