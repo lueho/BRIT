@@ -707,6 +707,33 @@ class StreamTemplateTestCase(Step2TestBase):
             aggregated_value(result, "Total production")["value"], 250.0
         )
 
+    def test_distinct_text_lookup_keys_do_not_collide(self):
+        from inventories.evaluator import (
+            LookupEntrySpec,
+            LookupFactor,
+            _index_lookup_entries,
+            _match_lookup_entries,
+        )
+
+        lf = LookupFactor(
+            symbol="code_factor",
+            key_columns=("code",),
+            entries=(
+                LookupEntrySpec(key=("001",), value=10.0),
+                LookupEntrySpec(key=("1",), value=25.0),
+            ),
+            unit="kg / year",
+        )
+        idx = _index_lookup_entries(lf)
+        self.assertEqual(
+            [e.value for e in _match_lookup_entries(idx, {"code": "001"}, ("code",))],
+            [10.0],
+        )
+        self.assertEqual(
+            [e.value for e in _match_lookup_entries(idx, {"code": "1"}, ("code",))],
+            [25.0],
+        )
+
     def test_seasonal_lookup_uses_default_value_when_feature_misses(self):
         table = FactorLookupTable.objects.create(
             owner=self.user,

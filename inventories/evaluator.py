@@ -279,7 +279,7 @@ def _is_temporal_lookup(lookup_factor):
 
 
 def _normalize_lookup_value(value):
-    """Normalize a feature attribute or JSON lookup key value for matching."""
+    """Normalize a feature attribute or JSON lookup key value for exact matching."""
     if value is None:
         return None
     if isinstance(value, bool):
@@ -292,21 +292,43 @@ def _normalize_lookup_value(value):
         return ("bool", True)
     if lowered == "false":
         return ("bool", False)
-    try:
-        num = float(text)
-        if math.isfinite(num):
-            return ("num", num)
-    except ValueError:
-        pass
     return ("str", text)
 
 
+def _numeric_lookup_value(value):
+    """Normalize a value, also parsing finite numeric strings for numeric columns."""
+    norm = _normalize_lookup_value(value)
+    if norm is not None and norm[0] == "str":
+        try:
+            num = float(norm[1])
+            if math.isfinite(num):
+                return ("num", num)
+        except ValueError:
+            pass
+    return norm
+
+
 def _index_lookup_entries(lookup_factor):
-    index = {}
+    exact_index = {}
+    numeric_index = {}
     for entry in lookup_factor.entries:
-        norm_key = tuple(_normalize_lookup_value(v) for v in entry.key)
-        index.setdefault(norm_key, []).append(entry)
-    return index
+        exact_key = tuple(_normalize_lookup_value(v) for v in entry.key)
+        exact_index.setdefault(exact_key, []).append(entry)
+        numeric_key = tuple(_numeric_lookup_value(v) for v in entry.key)
+        numeric_index.setdefault(numeric_key, []).append(entry)
+    return exact_index, numeric_index
+
+
+def _match_lookup_entries(index_pair, attrs, key_columns):
+    exact_index, numeric_index = index_pair
+    raw_values = [attrs.get(c) for c in key_columns]
+    exact_key = tuple(_normalize_lookup_value(v) for v in raw_values)
+    matched = exact_index.get(exact_key)
+    if matched is not None:
+        return matched
+    if any(isinstance(v, (int, float)) and not isinstance(v, bool) for v in raw_values):
+        return numeric_index.get(exact_key, [])
+    return []
 
 
 def _chain(spec):
@@ -450,10 +472,7 @@ def _evaluate_per_feature(spec, catchment_geom):
             per_feature_indep_factors.append(col_factor)
 
         for lf, idx in scalar_lookup_indices:
-            norm_key = tuple(
-                _normalize_lookup_value(attrs.get(c)) for c in lf.key_columns
-            )
-            matched = idx.get(norm_key)
+            matched = _match_lookup_entries(idx, attrs, lf.key_columns)
             if matched:
                 entry = matched[0]
                 val = float(entry.value)
@@ -482,15 +501,13 @@ def _evaluate_per_feature(spec, catchment_geom):
             per_feature_indep_factors.append(lookup_term)
 
         if temporal_lookup is not None:
-            norm_key = tuple(
-                _normalize_lookup_value(attrs.get(c))
-                for c in temporal_lookup.key_columns
+            matched_entries = _match_lookup_entries(
+                temporal_lookup_index, attrs, temporal_lookup.key_columns
             )
-            matched_entries = temporal_lookup_index.get(norm_key, [])
             if not matched_entries and temporal_lookup.default_value is not None:
                 matched_entries = [
                     LookupEntrySpec(
-                        key=norm_key,
+                        key=tuple(attrs.get(c) for c in temporal_lookup.key_columns),
                         value=temporal_lookup.default_value,
                         standard_deviation=temporal_lookup.default_standard_deviation,
                     )
