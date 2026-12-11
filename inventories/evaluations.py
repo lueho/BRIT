@@ -161,7 +161,9 @@ class ScenarioResult:
         return charts
 
     def seasonal_production_per_component(self):
-        datasets = []
+        raw_datasets = []
+        ordered_labels = []
+        seen_labels = set()
         for layer in self.layers:
             agg_dist = layer.layeraggregateddistribution_set.filter(
                 name__in=("Seasonal production per component", "Seasonal production")
@@ -171,7 +173,17 @@ class ScenarioResult:
             for d in agg_dist.serialized:
                 if d["label"] != layer.feedstock.name:
                     d["label"] = f"{layer.feedstock.name}: {d['label']}"
-                datasets.append(DataSet(**d))
+                for ts_label in d["data"]:
+                    if ts_label not in seen_labels:
+                        seen_labels.add(ts_label)
+                        ordered_labels.append(ts_label)
+                raw_datasets.append(d)
+        datasets = []
+        for d in raw_datasets:
+            aligned_data = {label: d["data"].get(label, 0.0) for label in ordered_labels}
+            datasets.append(
+                DataSet(label=d["label"], data=aligned_data, unit=d["unit"])
+            )
         return datasets
 
     def layer_summaries(self):

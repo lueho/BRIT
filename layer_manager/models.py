@@ -468,7 +468,7 @@ class LayerAggregatedDistribution(models.Model):
                     )
                     unsplit_dist["data"][timestep.name] = share.average
                 except DistributionShare.DoesNotExist:
-                    pass
+                    unsplit_dist["data"][timestep.name] = 0.0
             dist.append(unsplit_dist)
         return dist
 
