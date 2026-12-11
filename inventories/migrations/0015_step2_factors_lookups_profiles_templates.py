@@ -11,10 +11,7 @@ import utils.object_management.models
 
 class Migration(migrations.Migration):
     dependencies = [
-        (
-            "bibliography",
-            "0013_author_content_revision_licence_content_revision_and_more",
-        ),
+        ("bibliography", "0001_squashed_0012"),
         ("distributions", "0005_period_content_revision_and_more"),
         ("inventories", "0014_inventory_streams"),
         ("maps", "0024_regionboundary"),
