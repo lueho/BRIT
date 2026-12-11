@@ -2,7 +2,7 @@ from crispy_forms.helper import FormHelper, Layout
 from crispy_forms.layout import Field, Row
 from django.forms import ModelMultipleChoiceField, NumberInput, Widget
 from django.forms.models import BaseInlineFormSet
-from django.utils.safestring import mark_safe
+from django.utils.html import format_html
 from extra_views import InlineFormSetFactory
 
 from distributions.models import Timestep
@@ -86,13 +86,17 @@ class PlainTextComponentWidget(Widget):
     def render(self, name, value, attrs=None, renderer=None):
         if hasattr(self, "initial"):
             value = self.initial
-        obj = MaterialComponent.objects.filter(id=value).first()
+        try:
+            obj = MaterialComponent.objects.filter(pk=value).first() if value else None
+        except (TypeError, ValueError):
+            obj = None
 
-        return mark_safe(
-            '<div style="min-width: 7em; padding-right: 12px;">'
-            + (str(obj.name) if value is not None else "-")
-            + "</div>"
-            + f"<input type='hidden' name='{name}' value='{value}'>"
+        return format_html(
+            '<div style="min-width: 7em; padding-right: 12px;">{}</div>'
+            '<input type="hidden" name="{}" value="{}">',
+            obj.name if obj is not None else "-",
+            name,
+            "" if value is None else value,
         )
 
 
