@@ -19,9 +19,9 @@
     <div class="card-body">
       <dl class="row mb-0">
         <dt class="col-sm-3">Dataset</dt>
-        <dd class="col-sm-9">{{ object.geodataset|default:"—" }}</dd>
+        <dd class="col-sm-9">{% if object.geodataset %}{% if geodataset_visible %}{{ object.geodataset }}{% else %}<span class="text-muted">Private reference</span>{% endif %}{% else %}—{% endif %}</dd>
         <dt class="col-sm-3">Temporal profile</dt>
-        <dd class="col-sm-9">{{ object.temporal_profile|default:"—" }}</dd>
+        <dd class="col-sm-9">{% if object.temporal_profile %}{% if temporal_profile_visible %}{{ object.temporal_profile }}{% else %}<span class="text-muted">Private reference</span>{% endif %}{% else %}—{% endif %}</dd>
         <dt class="col-sm-3">Composition group</dt>
         <dd class="col-sm-9">{{ object.composition_group|default:"—" }}</dd>
         {% if object.description %}
@@ -44,7 +44,8 @@
               <td><code>{{ f.symbol }}</code></td>
               <td>{{ f.get_origin_display }}</td>
               <td>
-                {% if f.library_factor %}{{ f.library_factor }}
+                {% if not f.reference_visible %}<span class="text-muted">Private reference</span>
+                {% elif f.library_factor %}{{ f.library_factor }}
                 {% elif f.lookup_table %}{{ f.lookup_table }}
                 {% elif f.feature_column %}<code>{{ f.feature_column }}</code>
                 {% elif f.value is not None %}{{ f.value|floatformat:"-3g" }}

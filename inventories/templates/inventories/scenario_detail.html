@@ -103,7 +103,12 @@
                 {% endif %}
                 {% if stream.temporal_profile %}
                   <div class="sri-inventory-dataset">
-                    Temporal profile: <a href="{{ stream.temporal_profile.get_absolute_url }}">{{ stream.temporal_profile.name }}</a>
+                    Temporal profile:
+                    {% if stream.temporal_profile_visible %}
+                      <a href="{{ stream.temporal_profile.get_absolute_url }}">{{ stream.temporal_profile.name }}</a>
+                    {% else %}
+                      <span class="text-muted">Private reference</span>
+                    {% endif %}
                   </div>
                 {% endif %}
                 {% if stream.composition_group %}
@@ -152,7 +157,9 @@
                       <tr>
                         <th scope="row">{{ factor.symbol }}</th>
                         <td class="sdv2-num">
-                          {% if factor.library_factor %}
+                          {% if not factor.reference_visible %}
+                            <span class="text-muted">Private reference</span>
+                          {% elif factor.library_factor %}
                             {{ factor.library_factor.value|floatformat:"-3g" }}
                           {% elif factor.lookup_table %}
                             Lookup: <a href="{{ factor.lookup_table.get_absolute_url }}">{{ factor.lookup_table.name }}</a>
@@ -167,7 +174,9 @@
                           {% else %}—{% endif %}
                         </td>
                         <td class="sdv2-num">
-                          {% if factor.library_factor and factor.library_factor.standard_deviation is not None %}
+                          {% if not factor.reference_visible %}
+                            —
+                          {% elif factor.library_factor and factor.library_factor.standard_deviation is not None %}
                             {{ factor.library_factor.standard_deviation|floatformat:"-3g" }}
                           {% elif factor.standard_deviation is not None %}
                             {{ factor.standard_deviation|floatformat:"-3g" }}
@@ -175,7 +184,9 @@
                         </td>
                         <td>{{ factor.unit|default:"—" }}</td>
                         <td>
-                          {% if factor.library_factor %}
+                          {% if not factor.reference_visible %}
+                            <span class="text-muted">Private reference</span>
+                          {% elif factor.library_factor %}
                             <a href="{{ factor.library_factor.get_absolute_url }}">{{ factor.library_factor.name }}</a>
                           {% elif factor.lookup_table %}
                             {{ factor.lookup_table.name }}
@@ -197,7 +208,7 @@
           <article class="sdv2-section-panel sri-inventory">
             <header class="sri-inventory-header">
               <div>
-                <div class="sri-inventory-kicker">Inventory {{ forloop.counter|add:streams.count }}</div>
+                <div class="sri-inventory-kicker">Inventory {{ forloop.counter|add:stream_count }}</div>
                 <h3 class="sri-inventory-title">
                   {{ inventory.feedstock.name }}
                   <i class="fas fa-arrow-right" aria-hidden="true"></i>

@@ -332,13 +332,34 @@ class StreamTemplateDetailView(UserCreatedObjectDetailView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["factors"] = self.object.factors.select_related(
-            "library_factor",
-            "lookup_table",
-            "material_property_value",
-            "component_measurement",
-        ).all()
+        factors = list(
+            self.object.factors.select_related(
+                "library_factor",
+                "lookup_table",
+                "material_property_value",
+                "component_measurement",
+            ).all()
+        )
+        for factor in factors:
+            ref = (
+                factor.library_factor
+                or factor.lookup_table
+                or factor.material_property_value
+                or factor.component_measurement
+            )
+            factor.reference_visible = (
+                ref is None or decide(self.request.user, "view", ref).allowed
+            )
+        context["factors"] = factors
         context["filters"] = self.object.filters.all()
+        context["temporal_profile_visible"] = (
+            self.object.temporal_profile is not None
+            and decide(self.request.user, "view", self.object.temporal_profile).allowed
+        )
+        context["geodataset_visible"] = (
+            self.object.geodataset is not None
+            and decide(self.request.user, "view", self.object.geodataset).allowed
+        )
         return context
 
 

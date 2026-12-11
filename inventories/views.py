@@ -291,19 +291,38 @@ class ScenarioDetailView(ScenarioMapMixin, UserCreatedObjectDetailView):
         context = self.get_context_data(object=self.object)
         context["config"] = self.config
         context["inventories"] = inventories_for_template(self.config)
-        context["streams"] = self.object.streams.select_related(
-            "material",
-            "geodataset",
-            "temporal_profile",
-            "composition_group",
-            "template",
-        ).prefetch_related(
-            "factors__library_factor",
-            "factors__lookup_table",
-            "factors__material_property_value",
-            "factors__component_measurement",
-            "filters",
+        streams = list(
+            self.object.streams.select_related(
+                "material",
+                "geodataset",
+                "temporal_profile",
+                "composition_group",
+                "template",
+            ).prefetch_related(
+                "factors__library_factor",
+                "factors__lookup_table",
+                "factors__material_property_value",
+                "factors__component_measurement",
+                "filters",
+            )
         )
+        for stream in streams:
+            stream.temporal_profile_visible = (
+                stream.temporal_profile is not None
+                and decide(request.user, "view", stream.temporal_profile).allowed
+            )
+            for factor in stream.factors.all():
+                ref = (
+                    factor.library_factor
+                    or factor.lookup_table
+                    or factor.material_property_value
+                    or factor.component_measurement
+                )
+                factor.reference_visible = (
+                    ref is None or decide(request.user, "view", ref).allowed
+                )
+        context["streams"] = streams
+        context["stream_count"] = len(streams)
         context["available_templates"] = filter_queryset_for_user(
             StreamTemplate.objects.select_related("material", "geodataset"),
             request.user,
