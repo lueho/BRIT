@@ -7,6 +7,13 @@ on:
     branches: [main, docs/auth-policy-contract, 'refactor/auth-*']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   UV_CACHE_DIR: /tmp/uv-cache
 
@@ -28,6 +35,27 @@ jobs:
 
       - name: Check Ruff formatting
         run: uv run ruff format --check .
+
+  verify-assets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build asset toolchain image
+        run: docker build -f docker/assets/Dockerfile -t brit-assets .
+
+      - name: Run JavaScript unit tests
+        run: docker run --rm -v "$PWD:/app" -w /app brit-assets node --test 'brit/**/*.test.mjs' 'maps/**/*.test.mjs' 'sources/**/*.test.mjs' 'processes/**/*.test.mjs' 'utils/**/*.test.mjs' 'case_studies/**/*.test.mjs' 'inventories/**/*.test.mjs'
+
+      - name: Rebuild all assets
+        run: docker run --rm -v "$PWD:/app" -w /app brit-assets node scripts/build_assets.mjs
+
+      - name: Fail if compiled assets are out of date
+        run: |
+          if ! git diff --exit-code -- '*.css' '*.css.map' '*.min.css' '*.min.js'; then
+            echo "::error::Compiled assets are out of date. Run 'make assets' and commit the result."
+            exit 1
+          fi
 
   test:
     runs-on: ubuntu-latest
@@ -113,3 +141,45 @@ jobs:
             --env SECRET_KEY \
             brit-web-ci \
             python manage.py test --settings=brit.settings.testrunner --parallel 4 --noinput
+
+  # Fast-forwards `deploy` to the exact `main` commit that passed all CI jobs.
+  # Heroku auto-deploys from `deploy`, gating production on passing lint,
+  # asset verification, migration checks, and tests.
+  deploy:
+    needs: [lint, verify-assets, test]
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Fast-forward deploy to tested commit
+        env:
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git fetch origin deploy main
+
+          if git merge-base --is-ancestor "$TARGET_SHA" origin/deploy; then
+            echo "$TARGET_SHA is already deployed on origin/deploy; nothing to do."
+            exit 0
+          fi
+
+          if ! git merge-base --is-ancestor "$TARGET_SHA" origin/main; then
+            echo "::error::$TARGET_SHA is not on origin/main; refusing to deploy."
+            exit 1
+          fi
+
+          git checkout -B deploy origin/deploy
+          git merge --ff-only "$TARGET_SHA"
+          git push origin deploy
