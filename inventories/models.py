@@ -1951,6 +1951,36 @@ def propagate_temporal_profile_share_delete(sender, instance, **kwargs):
     _invalidate_stream_scenarios(scenario_ids)
 
 
+def _component_measurement_scenario_ids(instance):
+    q = models.Q(factors__component_measurement_id=instance.pk)
+    if instance.sample_id and instance.group_id:
+        series_id = getattr(instance.sample, "series_id", None)
+        if series_id is not None:
+            q |= models.Q(
+                sample_series_id=series_id, composition_group_id=instance.group_id
+            )
+    return InventoryStream.objects.filter(q).values_list("scenario_id", flat=True)
+
+
+@receiver(post_save, sender=ComponentMeasurement)
+def propagate_component_measurement_change(sender, instance, **kwargs):
+    _invalidate_stream_scenarios(_component_measurement_scenario_ids(instance))
+
+
+@receiver(post_delete, sender=ComponentMeasurement)
+def propagate_component_measurement_delete(sender, instance, **kwargs):
+    _invalidate_stream_scenarios(_component_measurement_scenario_ids(instance))
+
+
+@receiver(post_save, sender=MaterialPropertyValue)
+def propagate_material_property_value_change(sender, instance, created, **kwargs):
+    if not created:
+        scenario_ids = InventoryStream.objects.filter(
+            factors__material_property_value=instance
+        ).values_list("scenario_id", flat=True)
+        _invalidate_stream_scenarios(scenario_ids)
+
+
 class RunningTask(models.Model):
     scenario = models.ForeignKey(Scenario, on_delete=models.CASCADE)
     algorithm = models.ForeignKey(
