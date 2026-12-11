@@ -348,17 +348,17 @@ class StreamTemplateDetailView(UserCreatedObjectDetailView):
                 or factor.component_measurement
             )
             factor.reference_visible = (
-                ref is None or decide(self.request.user, "view", ref).allowed
+                ref is None or decide(self.request.user, "read", ref).allowed
             )
         context["factors"] = factors
         context["filters"] = self.object.filters.all()
         context["temporal_profile_visible"] = (
             self.object.temporal_profile is not None
-            and decide(self.request.user, "view", self.object.temporal_profile).allowed
+            and decide(self.request.user, "read", self.object.temporal_profile).allowed
         )
         context["geodataset_visible"] = (
             self.object.geodataset is not None
-            and decide(self.request.user, "view", self.object.geodataset).allowed
+            and decide(self.request.user, "read", self.object.geodataset).allowed
         )
         return context
 
@@ -426,7 +426,7 @@ def _user_can_read_template_references(user, template):
             ]
         )
     for obj in referenced:
-        if obj is not None and not decide(user, "view", obj).allowed:
+        if obj is not None and not decide(user, "read", obj).allowed:
             return False
     return True
 

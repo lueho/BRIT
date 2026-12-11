@@ -11,6 +11,7 @@ from django.test import TestCase
 
 from bibliography.models import Source
 from distributions.models import TemporalDistribution, Timestep
+from inventories.algorithms import PRODUCTION_DEVIATION_NAME
 from inventories.evaluator import BaseKind, FactorOrigin
 from inventories.exceptions import BlockedRunningScenario
 from inventories.models import (
@@ -666,3 +667,197 @@ class StreamTemplateTestCase(Step2TestBase):
             "inventories.streamtemplatefilter",
         ):
             self.assertIn(label, OWNED_CHILDREN)
+
+    def test_numeric_string_lookup_key_matches_numeric_feature_column(self):
+        table = FactorLookupTable.objects.create(
+            owner=self.user,
+            name="By surface area",
+            key_columns=["surface_ha"],
+            unit="Mg / (hectare * year)",
+        )
+        # Form-entered JSON keys arrive as strings (e.g. "2" for numeric 2.0).
+        FactorLookupEntry.objects.create(table=table, key={"surface_ha": "2"}, value=10.0)
+        FactorLookupEntry.objects.create(table=table, key={"surface_ha": "4"}, value=20.0)
+        FactorLookupEntry.objects.create(table=table, key={"surface_ha": "5"}, value=30.0)
+
+        stream = InventoryStream.objects.create(
+            scenario=self.scenario,
+            material=self.material,
+            base_kind=BaseKind.COLUMN_SUM,
+            geodataset=self.dataset,
+            base_column="surface_ha",
+            base_unit="hectare",
+        )
+        StreamFactor.objects.create(
+            stream=stream,
+            symbol="area_yield",
+            origin=FactorOrigin.LOOKUP_TABLE,
+            lookup_table=table,
+            order=1,
+        )
+        result = stream.evaluate()
+        # 2.0 * 10.0 + 4.0 * 20.0 + 5.0 * 30.0 = 250.0
+        self.assertAlmostEqual(
+            aggregated_value(result, "Total production")["value"], 250.0
+        )
+
+    def test_seasonal_lookup_uses_default_value_when_feature_misses(self):
+        table = FactorLookupTable.objects.create(
+            owner=self.user,
+            name="Seasonal with default",
+            key_columns=["culture_1"],
+            unit="Mg / (hectare * year)",
+            temporal_distribution=self.months_dist,
+            default_value=5.0,
+            default_standard_deviation=1.0,
+        )
+        FactorLookupEntry.objects.create(
+            table=table,
+            key={"culture_1": "Tomato"},
+            timestep=self.jan,
+            value=10.0,
+        )
+        stream = InventoryStream.objects.create(
+            scenario=self.scenario,
+            material=self.material,
+            base_kind=BaseKind.COLUMN_SUM,
+            geodataset=self.dataset,
+            base_column="surface_ha",
+            base_unit="hectare",
+        )
+        StreamFactor.objects.create(
+            stream=stream,
+            symbol="seasonal_yield",
+            origin=FactorOrigin.LOOKUP_TABLE,
+            lookup_table=table,
+            order=1,
+        )
+        result = stream.evaluate()
+        # Two Tomato greenhouses (2+5=7 ha * 10) + Cucumber fallback (4 ha * 5) = 90.0
+        self.assertAlmostEqual(
+            aggregated_value(result, "Total production")["value"], 90.0
+        )
+        self.assertAlmostEqual(
+            aggregated_value(result, PRODUCTION_DEVIATION_NAME)["value"], 4.0
+        )
+
+    def test_shared_factor_uncertainty_is_correlated_across_features(self):
+        stream = InventoryStream.objects.create(
+            scenario=self.scenario,
+            material=self.material,
+            base_kind=BaseKind.FEATURE_COUNT,
+            geodataset=self.dataset,
+        )
+        # Per-feature column factor forces _evaluate_per_feature().
+        StreamFactor.objects.create(
+            stream=stream,
+            symbol="area",
+            origin=FactorOrigin.FEATURE_COLUMN,
+            feature_column="surface_ha",
+            unit="hectare",
+            order=1,
+        )
+        # Shared scalar factor with std=2.0 on total base 11.0 ha -> correlated std = 22.0 Mg/a.
+        StreamFactor.objects.create(
+            stream=stream,
+            symbol="yield_rate",
+            origin=FactorOrigin.MANUAL,
+            value=10.0,
+            standard_deviation=2.0,
+            unit="Mg / (hectare * year)",
+            order=2,
+        )
+        result = stream.evaluate()
+        self.assertAlmostEqual(
+            aggregated_value(result, "Total production")["value"], 110.0
+        )
+        self.assertAlmostEqual(
+            aggregated_value(result, PRODUCTION_DEVIATION_NAME)["value"], 22.0
+        )
+
+    def test_component_measurement_edit_invalidates_finished_scenario(self):
+        series = SampleSeries.objects.create(
+            name="Invalidation Series", material=self.material, owner=self.user
+        )
+        sample = Sample.objects.create(
+            name="Invalidation Sample",
+            material=self.material,
+            series=series,
+            owner=self.user,
+        )
+        comp_group = MaterialComponentGroup.objects.create(
+            name="Invalidation Group", owner=self.user
+        )
+        comp = MaterialComponent.objects.create(
+            name="Invalidation Comp", owner=self.user
+        )
+        unit = Unit.objects.create(name="percent_inv", symbol="%")
+        meas = ComponentMeasurement.objects.create(
+            sample=sample,
+            group=comp_group,
+            component=comp,
+            average=50.0,
+            unit=unit,
+            owner=self.user,
+        )
+        stream = InventoryStream.objects.create(
+            scenario=self.scenario,
+            material=self.material,
+            base_kind=BaseKind.DIRECT,
+            base_value=100.0,
+            base_unit="Mg / year",
+            sample_series=series,
+            composition_group=comp_group,
+        )
+        self.set_status(ScenarioStatus.Status.FINISHED)
+        meas.average = 45.0
+        meas.save()
+        self.scenario.scenariostatus.refresh_from_db()
+        self.assertEqual(
+            self.scenario.scenariostatus.status, ScenarioStatus.Status.CHANGED
+        )
+        stream.delete()
+
+    def test_temporal_distribution_change_blocked_when_children_exist(self):
+        from inventories.forms import FactorLookupTableForm, TemporalProfileForm
+
+        other_dist = TemporalDistribution.objects.create(name="Quarters")
+        profile = TemporalProfile.objects.create(
+            owner=self.user,
+            name="Monthly profile",
+            temporal_distribution=self.months_dist,
+        )
+        TemporalProfileShare.objects.create(
+            profile=profile, timestep=self.jan, share=1.0
+        )
+        form = TemporalProfileForm(
+            data={
+                "name": profile.name,
+                "temporal_distribution": other_dist.pk,
+            },
+            instance=profile,
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("temporal_distribution", form.errors)
+
+        table = FactorLookupTable.objects.create(
+            owner=self.user,
+            name="Monthly table",
+            key_columns=["culture_1"],
+            unit="Mg / (hectare * year)",
+            temporal_distribution=self.months_dist,
+        )
+        FactorLookupEntry.objects.create(
+            table=table, key={"culture_1": "Tomato"}, timestep=self.jan, value=1.0
+        )
+        table_form = FactorLookupTableForm(
+            data={
+                "name": table.name,
+                "key_columns": "culture_1",
+                "unit": table.unit,
+                "temporal_distribution": other_dist.pk,
+            },
+            instance=table,
+        )
+        self.assertFalse(table_form.is_valid())
+        self.assertIn("temporal_distribution", table_form.errors)

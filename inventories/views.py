@@ -310,7 +310,7 @@ class ScenarioDetailView(ScenarioMapMixin, UserCreatedObjectDetailView):
         for stream in streams:
             stream.temporal_profile_visible = (
                 stream.temporal_profile is not None
-                and decide(request.user, "view", stream.temporal_profile).allowed
+                and decide(request.user, "read", stream.temporal_profile).allowed
             )
             for factor in stream.factors.all():
                 ref = (
@@ -320,7 +320,7 @@ class ScenarioDetailView(ScenarioMapMixin, UserCreatedObjectDetailView):
                     or factor.component_measurement
                 )
                 factor.reference_visible = (
-                    ref is None or decide(request.user, "view", ref).allowed
+                    ref is None or decide(request.user, "read", ref).allowed
                 )
         context["streams"] = streams
         context["stream_count"] = len(streams)

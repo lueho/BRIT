@@ -356,3 +356,158 @@ class Step2ViewsAndAPITestCase(TestCase):
         self.assertIn("temporal_profiles", data)
         self.assertIn("composition_groups", data)
         self.assertIn("stream_templates", data)
+
+    def test_save_as_template_requires_create_permission(self):
+        stream = InventoryStream.objects.create(
+            scenario=self.scenario,
+            material=self.material,
+            base_kind=BaseKind.DIRECT,
+            base_value=10.0,
+            base_unit="Mg / year",
+        )
+        # other_user owns their own scenario but has no add_streamtemplate perm.
+        other_scenario = Scenario.objects.create(
+            name="Other User Scenario",
+            region=self.region,
+            catchment=self.catchment,
+            owner=self.other_user,
+        )
+        other_stream = InventoryStream.objects.create(
+            scenario=other_scenario,
+            material=self.material,
+            base_kind=BaseKind.DIRECT,
+            base_value=10.0,
+            base_unit="Mg / year",
+        )
+        self.client.force_login(self.other_user)
+        response = self.client.post(
+            reverse(
+                "scenario-save-stream-template",
+                kwargs={"scenario_pk": other_scenario.pk, "stream_pk": other_stream.pk},
+            ),
+            {"name": "Unauthorized template"},
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(
+            StreamTemplate.objects.filter(name="Unauthorized template").exists()
+        )
+        stream.delete()
+
+    def test_instantiate_template_blocks_inaccessible_private_references(self):
+        private_factor = InventoryFactor.objects.create(
+            owner=self.user,
+            name="Secret Yield",
+            symbol="secret_yield",
+            value=42.5,
+            unit="Mg / year",
+            publication_status="private",
+        )
+        published_template = StreamTemplate.objects.create(
+            owner=self.user,
+            name="Public Template With Private Factor",
+            material=self.material,
+            base_kind=BaseKind.DIRECT,
+            base_value=1.0,
+            base_unit="",
+            publication_status="published",
+        )
+        from inventories.models import StreamTemplateFactor
+
+        StreamTemplateFactor.objects.create(
+            template=published_template,
+            symbol="secret_yield",
+            origin=FactorOrigin.LIBRARY,
+            library_factor=private_factor,
+            order=1,
+        )
+        other_scenario = Scenario.objects.create(
+            name="Target Scenario",
+            region=self.region,
+            catchment=self.catchment,
+            owner=self.other_user,
+        )
+        self.client.force_login(self.other_user)
+        response = self.client.post(
+            reverse(
+                "scenario-instantiate-template",
+                kwargs={"scenario_pk": other_scenario.pk},
+            ),
+            {"template": published_template.pk},
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(other_scenario.streams.count(), 0)
+
+    def test_scenario_and_template_detail_redact_private_factor_values(self):
+        private_factor = InventoryFactor.objects.create(
+            owner=self.user,
+            name="Secret Yield Value",
+            symbol="secret_y",
+            value=77.77,
+            unit="Mg / year",
+            publication_status="private",
+        )
+        public_scenario = Scenario.objects.create(
+            name="Public Scenario With Private Factor",
+            region=self.region,
+            catchment=self.catchment,
+            owner=self.user,
+            publication_status="published",
+        )
+        stream = InventoryStream.objects.create(
+            scenario=public_scenario,
+            material=self.material,
+            base_kind=BaseKind.DIRECT,
+            base_value=1.0,
+            base_unit="",
+        )
+        from inventories.models import StreamFactor
+
+        StreamFactor.objects.create(
+            stream=stream,
+            symbol="secret_y",
+            origin=FactorOrigin.LIBRARY,
+            library_factor=private_factor,
+            order=1,
+        )
+        public_template = stream.save_as_template(
+            owner=self.user, name="Public Template Redacted"
+        )
+        public_template.publication_status = "published"
+        public_template.save(update_fields=["publication_status"])
+
+        self.client.force_login(self.other_user)
+        scenario_resp = self.client.get(
+            reverse("scenario-detail", kwargs={"pk": public_scenario.pk})
+        )
+        self.assertEqual(scenario_resp.status_code, 200)
+        self.assertNotContains(scenario_resp, "77.77")
+        self.assertContains(scenario_resp, "Private reference")
+
+        template_resp = self.client.get(
+            reverse("streamtemplate-detail", kwargs={"pk": public_template.pk})
+        )
+        self.assertEqual(template_resp.status_code, 200)
+        self.assertNotContains(template_resp, "77.77")
+        self.assertContains(template_resp, "Private reference")
+
+    def test_post_stream_rejects_incompatible_lookup_table_columns(self):
+        table = FactorLookupTable.objects.create(
+            owner=self.user,
+            name="Bad Column Table",
+            key_columns=["nonexistent_column_xyz"],
+            unit="kg / year",
+        )
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("scenario-add-configuration", kwargs={"pk": self.scenario.pk}),
+            {
+                "algorithm_choice": f"stream:{BaseKind.FEATURE_COUNT}",
+                "feedstock": self.material.pk,
+                "geodataset": self.geodataset.pk,
+                "kwarg_origin": [FactorOrigin.LOOKUP_TABLE],
+                "kwarg_name": ["bad_lookup"],
+                "kwarg_lookup_table": [str(table.pk)],
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(b"incompatible", response.content)
