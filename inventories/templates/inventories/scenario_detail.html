@@ -98,7 +98,12 @@
                 </h3>
                 {% if stream.geodataset %}
                   <div class="sri-inventory-dataset">
-                    Dataset: {{ stream.geodataset }}{% if stream.base_column %}, column <code>{{ stream.base_column }}</code>{% if stream.base_unit %} [{{ stream.base_unit }}]{% endif %}{% endif %}
+                    Dataset:
+                    {% if stream.geodataset_visible %}
+                      {{ stream.geodataset }}{% if stream.base_column %}, column <code>{{ stream.base_column }}</code>{% if stream.base_unit %} [{{ stream.base_unit }}]{% endif %}{% endif %}
+                    {% else %}
+                      <span class="text-muted">Private reference</span>
+                    {% endif %}
                   </div>
                 {% endif %}
                 {% if stream.temporal_profile %}

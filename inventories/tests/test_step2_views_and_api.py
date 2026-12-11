@@ -453,12 +453,18 @@ class Step2ViewsAndAPITestCase(TestCase):
             owner=self.user,
             publication_status="published",
         )
+        private_dataset = GeoDataset.objects.create(
+            name="Secret Tree Dataset",
+            model_name="HamburgRoadsideTrees",
+            region=self.region,
+            owner=self.user,
+            publication_status="private",
+        )
         stream = InventoryStream.objects.create(
             scenario=public_scenario,
             material=self.material,
-            base_kind=BaseKind.DIRECT,
-            base_value=1.0,
-            base_unit="",
+            base_kind=BaseKind.FEATURE_COUNT,
+            geodataset=private_dataset,
         )
         from inventories.models import StreamFactor
 
@@ -481,6 +487,7 @@ class Step2ViewsAndAPITestCase(TestCase):
         )
         self.assertEqual(scenario_resp.status_code, 200)
         self.assertNotContains(scenario_resp, "77.77")
+        self.assertNotContains(scenario_resp, "Secret Tree Dataset")
         self.assertContains(scenario_resp, "Private reference")
 
         template_resp = self.client.get(
@@ -488,6 +495,7 @@ class Step2ViewsAndAPITestCase(TestCase):
         )
         self.assertEqual(template_resp.status_code, 200)
         self.assertNotContains(template_resp, "77.77")
+        self.assertNotContains(template_resp, "Secret Tree Dataset")
         self.assertContains(template_resp, "Private reference")
 
     def test_post_stream_rejects_incompatible_lookup_table_columns(self):

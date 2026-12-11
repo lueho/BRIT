@@ -308,6 +308,10 @@ class ScenarioDetailView(ScenarioMapMixin, UserCreatedObjectDetailView):
             )
         )
         for stream in streams:
+            stream.geodataset_visible = (
+                stream.geodataset is not None
+                and decide(request.user, "read", stream.geodataset).allowed
+            )
             stream.temporal_profile_visible = (
                 stream.temporal_profile is not None
                 and decide(request.user, "read", stream.temporal_profile).allowed
