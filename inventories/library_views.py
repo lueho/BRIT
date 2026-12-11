@@ -1,5 +1,5 @@
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
-from django.http import Http404, HttpResponseBadRequest
+from django.http import Http404, HttpResponseBadRequest, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse_lazy
 from django.views.generic import View
@@ -358,6 +358,12 @@ class StreamTemplateAutocompleteView(UserCreatedObjectAutocompleteView):
 class ScenarioSaveStreamAsTemplateView(
     LoginRequiredMixin, ScenarioEditPermissionMixin, UserPassesTestMixin, View
 ):
+    def test_func(self):
+        return (
+            super().test_func()
+            and decide(self.request.user, "create", StreamTemplate).allowed
+        )
+
     def post(self, request, *args, **kwargs):
         scenario = get_object_or_404(Scenario, pk=kwargs["scenario_pk"])
         stream = get_object_or_404(
@@ -375,18 +381,67 @@ class ScenarioSaveStreamAsTemplateView(
         return redirect("streamtemplate-detail", pk=template.pk)
 
 
+def _user_can_read_template_references(user, template):
+    """Verify the user has read access to every referenced object on a template."""
+    referenced = [
+        template.material,
+        template.geodataset,
+        template.sample_series,
+        template.composition_group,
+        template.temporal_profile,
+    ]
+    for factor in template.factors.select_related(
+        "library_factor",
+        "lookup_table",
+        "material_property_value",
+        "component_measurement",
+    ):
+        referenced.extend(
+            [
+                factor.library_factor,
+                factor.lookup_table,
+                factor.material_property_value,
+                factor.component_measurement,
+            ]
+        )
+    for obj in referenced:
+        if obj is not None and not decide(user, "view", obj).allowed:
+            return False
+    return True
+
+
 class ScenarioInstantiateTemplateView(
     LoginRequiredMixin, ScenarioEditPermissionMixin, UserPassesTestMixin, View
 ):
     def post(self, request, *args, **kwargs):
         scenario = get_object_or_404(Scenario, pk=kwargs["scenario_pk"])
         visible_templates = filter_queryset_for_user(
-            StreamTemplate.objects.all(), request.user
+            StreamTemplate.objects.select_related(
+                "material",
+                "geodataset",
+                "sample_series",
+                "composition_group",
+                "temporal_profile",
+            ),
+            request.user,
         )
         try:
             template = visible_templates.get(pk=request.POST.get("template"))
         except (StreamTemplate.DoesNotExist, ValueError, TypeError):
             raise Http404 from None
+        if not _user_can_read_template_references(request.user, template):
+            return HttpResponseForbidden(
+                "You do not have access to all datasets or factors referenced by this template."
+            )
+        if (
+            template.geodataset_id
+            and not scenario.compatible_geodatasets()
+            .filter(pk=template.geodataset_id)
+            .exists()
+        ):
+            return HttpResponseBadRequest(
+                "The template's geodataset does not cover the scenario region."
+            )
         with content_mutation(request.user, scenario, action="edit") as locked_scenario:
             template.instantiate(locked_scenario)
         return redirect("scenario-detail", pk=scenario.pk)
