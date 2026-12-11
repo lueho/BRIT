@@ -17,16 +17,33 @@ from django.urls import reverse
 
 import sources
 from bibliography.models import Source
-from distributions.models import Timestep
+from distributions.models import TemporalDistribution, Timestep
 from maps.models import Catchment, GeoDataset, Region
-from materials.models import Material, SampleSeries
+from maps.runtime_adapters import IDENTIFIER_PATTERN
+from materials.models import (
+    ComponentMeasurement,
+    Material,
+    MaterialComponent,
+    MaterialComponentGroup,
+    MaterialPropertyValue,
+    SampleSeries,
+)
 from utils.object_management.models import NamedUserCreatedObject
+from utils.properties.units import convert_weight_fraction_value
 
 from .evaluator import (
     FILTER_OPERATORS,
     BaseKind,
+    ColumnFactor,
+    CompositionMeasurementSpec,
+    CompositionSpec,
     Condition,
+    FactorOrigin,
+    LookupEntrySpec,
+    LookupFactor,
     StreamSpec,
+    TemporalProfileSpec,
+    TemporalShareSpec,
     Term,
     validate_units,
 )
@@ -981,6 +998,623 @@ class ScenarioEvaluationInput(models.Model):
             _invalidate_evaluation(scenario_id)
 
 
+def _measurement_to_term(symbol, measurement):
+    """Convert a MaterialPropertyValue or ComponentMeasurement into a Term."""
+    unit = getattr(measurement, "unit", None)
+    average = float(measurement.average)
+    std = (
+        abs(float(measurement.standard_deviation))
+        if measurement.standard_deviation is not None
+        else None
+    )
+    if unit is not None and unit.is_weight_fraction:
+        token = (unit.symbol or unit.name or "").strip()
+        average = float(
+            convert_weight_fraction_value(measurement.average, token, "kg/kg")
+        )
+        if std is not None:
+            std = float(
+                convert_weight_fraction_value(
+                    abs(measurement.standard_deviation), token, "kg/kg"
+                )
+            )
+        return Term(symbol, average, std, "")
+    unit_str = ""
+    if unit is not None:
+        sym = (unit.symbol or "").strip()
+        if sym and not getattr(unit, "dimensionless", False):
+            unit_str = sym
+    return Term(symbol, average, std, unit_str)
+
+
+def _measurement_fraction(measurement):
+    """Return a ComponentMeasurement average as a 0..1 mass fraction."""
+    unit = getattr(measurement, "unit", None)
+    if unit is not None and unit.is_weight_fraction:
+        token = (unit.symbol or unit.name or "").strip()
+        return float(convert_weight_fraction_value(measurement.average, token, "kg/kg"))
+    return float(measurement.average)
+
+
+def _invalidate_stream_scenarios(scenario_ids):
+    """Block if any referenced scenario is running, otherwise mark all CHANGED."""
+    unique_ids = sorted(set(scenario_ids))
+    for scenario_id in unique_ids:
+        if _evaluation_input_locked(scenario_id):
+            raise BlockedRunningScenario
+    for scenario_id in unique_ids:
+        _invalidate_evaluation(scenario_id)
+
+
+class InventoryFactor(NamedUserCreatedObject):
+    """Curated, reusable factor in the inventory factor library."""
+
+    symbol = models.CharField(
+        max_length=28,
+        blank=True,
+        validators=[STREAM_SYMBOL_VALIDATOR],
+        help_text="Default symbol when used in a stream factor chain.",
+    )
+    description = models.TextField(blank=True)
+    value = models.FloatField()
+    standard_deviation = models.FloatField(blank=True, null=True)
+    unit = models.CharField(max_length=40, blank=True)
+    material = models.ForeignKey(
+        Material,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="inventory_factors",
+    )
+    region = models.ForeignKey(
+        Region,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="inventory_factors",
+    )
+    source = models.ForeignKey(
+        Source,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="inventory_factors",
+    )
+    source_note = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ["name", "pk"]
+
+    def save(self, *args, **kwargs):
+        with transaction.atomic():
+            return super().save(*args, **kwargs)
+
+    def get_absolute_url(self):
+        return reverse("inventoryfactor-detail", kwargs={"pk": self.pk})
+
+    def __str__(self):
+        return f"{self.name} ({self.value} {self.unit})".strip()
+
+
+class FactorLookupTable(NamedUserCreatedObject):
+    """Lookup table mapping feature attribute values (and optional time steps
+    and components) to factor values.
+    """
+
+    description = models.TextField(blank=True)
+    key_columns = models.JSONField(
+        default=list,
+        help_text="Ordered list of dataset column names forming the lookup key.",
+    )
+    unit = models.CharField(max_length=40, blank=True)
+    temporal_distribution = models.ForeignKey(
+        TemporalDistribution,
+        on_delete=models.PROTECT,
+        blank=True,
+        null=True,
+        related_name="factor_lookup_tables",
+    )
+    material = models.ForeignKey(
+        Material,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="factor_lookup_tables",
+    )
+    source = models.ForeignKey(
+        Source,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="factor_lookup_tables",
+    )
+    default_value = models.FloatField(blank=True, null=True)
+    default_standard_deviation = models.FloatField(blank=True, null=True)
+
+    class Meta:
+        ordering = ["name", "pk"]
+
+    def clean(self):
+        super().clean()
+        if not isinstance(self.key_columns, list) or not self.key_columns:
+            raise ValidationError(
+                {"key_columns": "Provide at least one key column name."}
+            )
+        for col in self.key_columns:
+            if not isinstance(col, str) or not IDENTIFIER_PATTERN.match(col):
+                raise ValidationError(
+                    {"key_columns": f"Invalid key column name '{col}'."}
+                )
+
+    def save(self, *args, **kwargs):
+        with transaction.atomic():
+            return super().save(*args, **kwargs)
+
+    def to_lookup_factor(self, symbol):
+        key_cols = tuple(self.key_columns)
+        entries = tuple(
+            LookupEntrySpec(
+                key=tuple((entry.key or {}).get(col) for col in key_cols),
+                value=entry.value,
+                standard_deviation=entry.standard_deviation,
+                timestep=entry.timestep,
+                component=entry.component,
+            )
+            for entry in self.entries.select_related("timestep", "component").all()
+        )
+        return LookupFactor(
+            symbol=symbol,
+            key_columns=key_cols,
+            entries=entries,
+            unit=self.unit or "",
+            temporal_distribution=self.temporal_distribution,
+            default_value=self.default_value,
+            default_standard_deviation=self.default_standard_deviation,
+        )
+
+    def get_absolute_url(self):
+        return reverse("factorlookuptable-detail", kwargs={"pk": self.pk})
+
+    def __str__(self):
+        return self.name
+
+
+class FactorLookupEntry(models.Model):
+    """One row of a FactorLookupTable."""
+
+    table = models.ForeignKey(
+        FactorLookupTable, on_delete=models.CASCADE, related_name="entries"
+    )
+    key = models.JSONField(
+        default=dict,
+        help_text="Mapping of key_column name to feature attribute value.",
+    )
+    timestep = models.ForeignKey(
+        Timestep, on_delete=models.PROTECT, blank=True, null=True
+    )
+    component = models.ForeignKey(
+        MaterialComponent, on_delete=models.PROTECT, blank=True, null=True
+    )
+    value = models.FloatField()
+    standard_deviation = models.FloatField(blank=True, null=True)
+
+    class Meta:
+        ordering = ["pk"]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if not isinstance(self.key, dict):
+            errors["key"] = "Lookup key must be a JSON object."
+        elif self.table_id:
+            missing = [
+                col for col in (self.table.key_columns or []) if col not in self.key
+            ]
+            if missing:
+                errors["key"] = f"Missing key column(s): {', '.join(missing)}."
+        if (
+            self.timestep_id
+            and self.table_id
+            and self.table.temporal_distribution_id
+            and self.timestep.distribution_id != self.table.temporal_distribution_id
+        ):
+            errors["timestep"] = (
+                "Timestep must belong to the lookup table's temporal distribution."
+            )
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        with transaction.atomic():
+            return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.key} -> {self.value}"
+
+
+class TemporalProfile(NamedUserCreatedObject):
+    """Reusable distribution of annual production shares across timesteps."""
+
+    description = models.TextField(blank=True)
+    temporal_distribution = models.ForeignKey(
+        TemporalDistribution,
+        on_delete=models.PROTECT,
+        related_name="temporal_profiles",
+    )
+    material = models.ForeignKey(
+        Material,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="temporal_profiles",
+    )
+    source = models.ForeignKey(
+        Source,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="temporal_profiles",
+    )
+
+    class Meta:
+        ordering = ["name", "pk"]
+
+    def save(self, *args, **kwargs):
+        with transaction.atomic():
+            return super().save(*args, **kwargs)
+
+    def to_spec(self):
+        return TemporalProfileSpec(
+            distribution=self.temporal_distribution,
+            shares=tuple(
+                TemporalShareSpec(
+                    timestep=share.timestep,
+                    share=share.share,
+                    standard_deviation=share.standard_deviation,
+                )
+                for share in self.shares.select_related("timestep").all()
+            ),
+        )
+
+    def get_absolute_url(self):
+        return reverse("temporalprofile-detail", kwargs={"pk": self.pk})
+
+    def __str__(self):
+        return self.name
+
+
+class TemporalProfileShare(models.Model):
+    """Share of annual production occurring in one timestep of a TemporalProfile."""
+
+    profile = models.ForeignKey(
+        TemporalProfile, on_delete=models.CASCADE, related_name="shares"
+    )
+    timestep = models.ForeignKey(Timestep, on_delete=models.PROTECT)
+    share = models.FloatField()
+    standard_deviation = models.FloatField(blank=True, null=True)
+
+    class Meta:
+        ordering = ["timestep_id", "pk"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["profile", "timestep"],
+                name="unique_temporal_profile_timestep",
+            )
+        ]
+
+    def clean(self):
+        super().clean()
+        if (
+            self.profile_id
+            and self.timestep_id
+            and self.timestep.distribution_id != self.profile.temporal_distribution_id
+        ):
+            raise ValidationError(
+                {
+                    "timestep": "Timestep must belong to the profile's temporal distribution."
+                }
+            )
+
+    def save(self, *args, **kwargs):
+        with transaction.atomic():
+            return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.timestep}: {self.share}"
+
+
+class StreamTemplate(NamedUserCreatedObject):
+    """Publishable, reusable stream definition without a catchment."""
+
+    description = models.TextField(blank=True)
+    material = models.ForeignKey(
+        Material,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="stream_templates",
+    )
+    sample_series = models.ForeignKey(
+        SampleSeries,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="stream_templates",
+    )
+    composition_group = models.ForeignKey(
+        MaterialComponentGroup,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="stream_templates",
+    )
+    temporal_profile = models.ForeignKey(
+        TemporalProfile,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="stream_templates",
+    )
+    base_kind = models.CharField(max_length=20, choices=BaseKind.choices)
+    geodataset = models.ForeignKey(
+        GeoDataset,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="stream_templates",
+    )
+    base_column = models.CharField(max_length=63, blank=True)
+    base_value = models.FloatField(blank=True, null=True)
+    base_standard_deviation = models.FloatField(blank=True, null=True)
+    base_unit = models.CharField(max_length=40, blank=True)
+    source = models.ForeignKey(
+        Source,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="stream_templates",
+    )
+
+    class Meta:
+        ordering = ["name", "pk"]
+
+    def instantiate(
+        self,
+        scenario,
+        *,
+        material=None,
+        geodataset=None,
+        name=None,
+        sample_series=None,
+    ):
+        """Create an InventoryStream on ``scenario`` copied from this template."""
+        target_material = material or self.material
+        if target_material is None:
+            raise ValidationError("A material is required to instantiate a template.")
+        with transaction.atomic():
+            stream = InventoryStream.objects.create(
+                scenario=scenario,
+                material=target_material,
+                sample_series=sample_series or self.sample_series,
+                composition_group=self.composition_group,
+                temporal_profile=self.temporal_profile,
+                template=self,
+                name=name if name is not None else self.name[:56],
+                base_kind=self.base_kind,
+                geodataset=geodataset if geodataset is not None else self.geodataset,
+                base_column=self.base_column,
+                base_value=self.base_value,
+                base_standard_deviation=self.base_standard_deviation,
+                base_unit=self.base_unit,
+            )
+            for factor in self.factors.all():
+                StreamFactor.objects.create(
+                    stream=stream,
+                    symbol=factor.symbol,
+                    origin=factor.origin,
+                    value=factor.value,
+                    standard_deviation=factor.standard_deviation,
+                    unit=factor.unit,
+                    source=factor.source,
+                    bibliography_source=factor.bibliography_source,
+                    library_factor=factor.library_factor,
+                    material_property_value=factor.material_property_value,
+                    component_measurement=factor.component_measurement,
+                    feature_column=factor.feature_column,
+                    lookup_table=factor.lookup_table,
+                    order=factor.order,
+                )
+            for flt in self.filters.all():
+                StreamFilter.objects.create(
+                    stream=stream,
+                    column=flt.column,
+                    operator=flt.operator,
+                    value=flt.value,
+                )
+        return stream
+
+    def get_absolute_url(self):
+        return reverse("streamtemplate-detail", kwargs={"pk": self.pk})
+
+    def __str__(self):
+        return self.name
+
+
+class _FactorFieldsMixin(models.Model):
+    """Shared factor fields for StreamFactor and StreamTemplateFactor."""
+
+    symbol = models.CharField(max_length=28, validators=[STREAM_SYMBOL_VALIDATOR])
+    origin = models.CharField(
+        max_length=24,
+        choices=FactorOrigin.choices,
+        default=FactorOrigin.MANUAL,
+    )
+    value = models.FloatField(blank=True, null=True)
+    standard_deviation = models.FloatField(blank=True, null=True)
+    unit = models.CharField(max_length=40, blank=True)
+    source = models.CharField(max_length=200, blank=True)
+    bibliography_source = models.ForeignKey(
+        Source, on_delete=models.SET_NULL, blank=True, null=True
+    )
+    library_factor = models.ForeignKey(
+        InventoryFactor, on_delete=models.PROTECT, blank=True, null=True
+    )
+    material_property_value = models.ForeignKey(
+        MaterialPropertyValue, on_delete=models.PROTECT, blank=True, null=True
+    )
+    component_measurement = models.ForeignKey(
+        ComponentMeasurement, on_delete=models.PROTECT, blank=True, null=True
+    )
+    feature_column = models.CharField(max_length=63, blank=True)
+    lookup_table = models.ForeignKey(
+        FactorLookupTable, on_delete=models.PROTECT, blank=True, null=True
+    )
+    order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        abstract = True
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.origin == FactorOrigin.MANUAL and self.value is None:
+            errors["value"] = "Enter a numeric value for a manual factor."
+        elif self.origin == FactorOrigin.LIBRARY and self.library_factor_id is None:
+            errors["library_factor"] = "Select a factor from the library."
+        elif (
+            self.origin == FactorOrigin.MATERIAL_PROPERTY
+            and self.material_property_value_id is None
+        ):
+            errors["material_property_value"] = "Select a material property value."
+        elif (
+            self.origin == FactorOrigin.COMPONENT_MEASUREMENT
+            and self.component_measurement_id is None
+        ):
+            errors["component_measurement"] = "Select a component measurement."
+        elif self.origin == FactorOrigin.FEATURE_COLUMN and not self.feature_column:
+            errors["feature_column"] = "Specify the feature column name."
+        elif self.origin == FactorOrigin.LOOKUP_TABLE and self.lookup_table_id is None:
+            errors["lookup_table"] = "Select a lookup table."
+        if errors:
+            raise ValidationError(errors)
+
+    def resolve_for_spec(self):
+        """Return ``(kind, spec_object)`` where kind is 'scalar', 'column', or 'lookup'."""
+        if self.origin == FactorOrigin.MANUAL:
+            if self.value is None:
+                raise ValidationError(
+                    f"Manual factor '{self.symbol}' is missing a value."
+                )
+            return (
+                "scalar",
+                Term(self.symbol, self.value, self.standard_deviation, self.unit),
+            )
+        if self.origin == FactorOrigin.LIBRARY:
+            if self.library_factor is None:
+                raise ValidationError(
+                    f"Library factor '{self.symbol}' has no linked InventoryFactor."
+                )
+            lib = self.library_factor
+            return (
+                "scalar",
+                Term(self.symbol, lib.value, lib.standard_deviation, lib.unit),
+            )
+        if self.origin == FactorOrigin.MATERIAL_PROPERTY:
+            if self.material_property_value is None:
+                raise ValidationError(
+                    f"Material property factor '{self.symbol}' has no linked value."
+                )
+            return (
+                "scalar",
+                _measurement_to_term(self.symbol, self.material_property_value),
+            )
+        if self.origin == FactorOrigin.COMPONENT_MEASUREMENT:
+            if self.component_measurement is None:
+                raise ValidationError(
+                    f"Component measurement factor '{self.symbol}' has no linked measurement."
+                )
+            return (
+                "scalar",
+                _measurement_to_term(self.symbol, self.component_measurement),
+            )
+        if self.origin == FactorOrigin.FEATURE_COLUMN:
+            if not self.feature_column:
+                raise ValidationError(
+                    f"Feature column factor '{self.symbol}' has no column name."
+                )
+            return (
+                "column",
+                ColumnFactor(self.symbol, self.feature_column, self.unit or ""),
+            )
+        if self.origin == FactorOrigin.LOOKUP_TABLE:
+            if self.lookup_table is None:
+                raise ValidationError(
+                    f"Lookup factor '{self.symbol}' has no linked FactorLookupTable."
+                )
+            return ("lookup", self.lookup_table.to_lookup_factor(self.symbol))
+        raise ValidationError(f"Unknown factor origin '{self.origin}'.")
+
+    def display_summary(self):
+        if self.origin == FactorOrigin.LIBRARY and self.library_factor_id:
+            return f"{self.symbol} = {self.library_factor}"
+        if (
+            self.origin == FactorOrigin.MATERIAL_PROPERTY
+            and self.material_property_value_id
+        ):
+            mpv = self.material_property_value
+            return f"{self.symbol} = {mpv.average} ({mpv.property})"
+        if (
+            self.origin == FactorOrigin.COMPONENT_MEASUREMENT
+            and self.component_measurement_id
+        ):
+            cm = self.component_measurement
+            return f"{self.symbol} = {cm.average} ({cm.component})"
+        if self.origin == FactorOrigin.FEATURE_COLUMN:
+            return f"{self.symbol} = column:{self.feature_column} {self.unit}".strip()
+        if self.origin == FactorOrigin.LOOKUP_TABLE and self.lookup_table_id:
+            return f"{self.symbol} = lookup:{self.lookup_table.name}"
+        return f"{self.symbol} = {self.value} {self.unit}".strip()
+
+
+class StreamTemplateFactor(_FactorFieldsMixin):
+    """A named factor term belonging to a StreamTemplate."""
+
+    template = models.ForeignKey(
+        StreamTemplate, on_delete=models.CASCADE, related_name="factors"
+    )
+
+    class Meta:
+        ordering = ["order", "pk"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["template", "symbol"],
+                name="unique_stream_template_factor_symbol",
+            )
+        ]
+
+    def __str__(self):
+        return self.display_summary()
+
+
+class StreamTemplateFilter(models.Model):
+    """A feature filter belonging to a StreamTemplate."""
+
+    template = models.ForeignKey(
+        StreamTemplate, on_delete=models.CASCADE, related_name="filters"
+    )
+    column = models.CharField(max_length=63)
+    operator = models.CharField(
+        max_length=3, choices=list(FILTER_OPERATORS.items()), default="eq"
+    )
+    value = models.CharField(max_length=255)
+
+    class Meta:
+        ordering = ["pk"]
+
+    def __str__(self):
+        return f"{self.column} {self.get_operator_display()} {self.value}"
+
+
 class InventoryStream(ScenarioEvaluationInput):
     """The arising of one material in the catchment of a scenario.
 
@@ -1001,6 +1635,30 @@ class InventoryStream(ScenarioEvaluationInput):
         blank=True,
         null=True,
         help_text="Optional temporal profile and composition of the material.",
+    )
+    composition_group = models.ForeignKey(
+        MaterialComponentGroup,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="inventory_streams",
+        help_text="Optional component group from the sample series used to split production.",
+    )
+    temporal_profile = models.ForeignKey(
+        TemporalProfile,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="streams",
+        help_text="Optional temporal profile distributing annual production across timesteps.",
+    )
+    template = models.ForeignKey(
+        StreamTemplate,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="streams",
+        help_text="Optional stream template this stream was created from.",
     )
     name = models.CharField(max_length=56, blank=True)
     base_kind = models.CharField(max_length=20, choices=BaseKind.choices)
@@ -1035,6 +1693,30 @@ class InventoryStream(ScenarioEvaluationInput):
         if errors:
             raise ValidationError(errors)
 
+    def _composition_spec(self):
+        if self.sample_series_id is None or self.composition_group_id is None:
+            return None
+        qs = ComponentMeasurement.objects.filter(
+            sample__series_id=self.sample_series_id,
+            group_id=self.composition_group_id,
+        ).select_related("sample__timestep__distribution", "component", "unit")
+        measurements = []
+        for m in qs:
+            ts = m.sample.timestep if m.sample_id else None
+            dist = ts.distribution if ts else None
+            measurements.append(
+                CompositionMeasurementSpec(
+                    component=m.component,
+                    fraction=_measurement_fraction(m),
+                    timestep=ts,
+                    distribution_id=dist.id if dist else None,
+                    distribution_name=dist.name if dist else "",
+                )
+            )
+        if not measurements:
+            return None
+        return CompositionSpec(measurements=tuple(measurements))
+
     def spec(self):
         """The stored definition as input of the evaluator."""
         base = None
@@ -1045,6 +1727,26 @@ class InventoryStream(ScenarioEvaluationInput):
                 self.base_standard_deviation,
                 self.base_unit,
             )
+        scalar_factors = []
+        column_factors = []
+        lookup_factors = []
+        for factor in self.factors.select_related(
+            "library_factor",
+            "material_property_value__unit",
+            "component_measurement__unit",
+            "lookup_table__temporal_distribution",
+        ).all():
+            kind, obj = factor.resolve_for_spec()
+            if kind == "scalar":
+                scalar_factors.append(obj)
+            elif kind == "column":
+                column_factors.append(obj)
+            elif kind == "lookup":
+                lookup_factors.append(obj)
+
+        temporal_profile_spec = (
+            self.temporal_profile.to_spec() if self.temporal_profile_id else None
+        )
         return StreamSpec(
             base_kind=self.base_kind,
             geodataset=self.geodataset,
@@ -1054,11 +1756,57 @@ class InventoryStream(ScenarioEvaluationInput):
             filters=tuple(
                 Condition(f.column, f.operator, f.value) for f in self.filters.all()
             ),
-            factors=tuple(
-                Term(f.symbol, f.value, f.standard_deviation, f.unit)
-                for f in self.factors.all()
-            ),
+            factors=tuple(scalar_factors),
+            column_factors=tuple(column_factors),
+            lookup_factors=tuple(lookup_factors),
+            temporal_profile=temporal_profile_spec,
+            composition=self._composition_spec(),
+            material=self.material,
         )
+
+    def save_as_template(self, owner, name=None, description=""):
+        """Create a StreamTemplate capturing this stream's reusable definition."""
+        with transaction.atomic():
+            template = StreamTemplate.objects.create(
+                owner=owner,
+                name=name or self.label,
+                description=description,
+                material=self.material,
+                sample_series=self.sample_series,
+                composition_group=self.composition_group,
+                temporal_profile=self.temporal_profile,
+                base_kind=self.base_kind,
+                geodataset=self.geodataset,
+                base_column=self.base_column,
+                base_value=self.base_value,
+                base_standard_deviation=self.base_standard_deviation,
+                base_unit=self.base_unit,
+            )
+            for factor in self.factors.all():
+                StreamTemplateFactor.objects.create(
+                    template=template,
+                    symbol=factor.symbol,
+                    origin=factor.origin,
+                    value=factor.value,
+                    standard_deviation=factor.standard_deviation,
+                    unit=factor.unit,
+                    source=factor.source,
+                    bibliography_source=factor.bibliography_source,
+                    library_factor=factor.library_factor,
+                    material_property_value=factor.material_property_value,
+                    component_measurement=factor.component_measurement,
+                    feature_column=factor.feature_column,
+                    lookup_table=factor.lookup_table,
+                    order=factor.order,
+                )
+            for flt in self.filters.all():
+                StreamTemplateFilter.objects.create(
+                    template=template,
+                    column=flt.column,
+                    operator=flt.operator,
+                    value=flt.value,
+                )
+        return template
 
     def evaluate(self):
         geom = self.scenario.catchment.geom
@@ -1072,18 +1820,12 @@ class InventoryStream(ScenarioEvaluationInput):
         return f"{self.label} ({self.material})"
 
 
-class StreamFactor(ScenarioEvaluationInput):
+class StreamFactor(_FactorFieldsMixin, ScenarioEvaluationInput):
     """A named term of the factor chain of a stream."""
 
     stream = models.ForeignKey(
         InventoryStream, on_delete=models.CASCADE, related_name="factors"
     )
-    symbol = models.CharField(max_length=28, validators=[STREAM_SYMBOL_VALIDATOR])
-    value = models.FloatField()
-    standard_deviation = models.FloatField(blank=True, null=True)
-    unit = models.CharField(max_length=40, blank=True)
-    source = models.CharField(max_length=200, blank=True)
-    order = models.PositiveIntegerField(default=0)
 
     class Meta:
         ordering = ["order", "pk"]
@@ -1097,7 +1839,7 @@ class StreamFactor(ScenarioEvaluationInput):
         return self.stream.scenario_id
 
     def __str__(self):
-        return f"{self.symbol} = {self.value} {self.unit}".strip()
+        return self.display_summary()
 
 
 class StreamFilter(ScenarioEvaluationInput):
@@ -1148,6 +1890,65 @@ def invalidate_after_input_delete(sender, instance, **kwargs):
 for _input_model in (InventoryStream, StreamFactor, StreamFilter):
     pre_delete.connect(block_input_delete_while_active, sender=_input_model)
     post_delete.connect(invalidate_after_input_delete, sender=_input_model)
+
+
+@receiver(post_save, sender=InventoryFactor)
+def propagate_library_factor_change(sender, instance, created, **kwargs):
+    if not created:
+        scenario_ids = InventoryStream.objects.filter(
+            factors__library_factor=instance
+        ).values_list("scenario_id", flat=True)
+        _invalidate_stream_scenarios(scenario_ids)
+
+
+@receiver(post_save, sender=FactorLookupTable)
+def propagate_lookup_table_change(sender, instance, created, **kwargs):
+    if not created:
+        scenario_ids = InventoryStream.objects.filter(
+            factors__lookup_table=instance
+        ).values_list("scenario_id", flat=True)
+        _invalidate_stream_scenarios(scenario_ids)
+
+
+@receiver(post_save, sender=FactorLookupEntry)
+def propagate_lookup_entry_change(sender, instance, **kwargs):
+    scenario_ids = InventoryStream.objects.filter(
+        factors__lookup_table_id=instance.table_id
+    ).values_list("scenario_id", flat=True)
+    _invalidate_stream_scenarios(scenario_ids)
+
+
+@receiver(post_delete, sender=FactorLookupEntry)
+def propagate_lookup_entry_delete(sender, instance, **kwargs):
+    scenario_ids = InventoryStream.objects.filter(
+        factors__lookup_table_id=instance.table_id
+    ).values_list("scenario_id", flat=True)
+    _invalidate_stream_scenarios(scenario_ids)
+
+
+@receiver(post_save, sender=TemporalProfile)
+def propagate_temporal_profile_change(sender, instance, created, **kwargs):
+    if not created:
+        scenario_ids = InventoryStream.objects.filter(
+            temporal_profile=instance
+        ).values_list("scenario_id", flat=True)
+        _invalidate_stream_scenarios(scenario_ids)
+
+
+@receiver(post_save, sender=TemporalProfileShare)
+def propagate_temporal_profile_share_change(sender, instance, **kwargs):
+    scenario_ids = InventoryStream.objects.filter(
+        temporal_profile_id=instance.profile_id
+    ).values_list("scenario_id", flat=True)
+    _invalidate_stream_scenarios(scenario_ids)
+
+
+@receiver(post_delete, sender=TemporalProfileShare)
+def propagate_temporal_profile_share_delete(sender, instance, **kwargs):
+    scenario_ids = InventoryStream.objects.filter(
+        temporal_profile_id=instance.profile_id
+    ).values_list("scenario_id", flat=True)
+    _invalidate_stream_scenarios(scenario_ids)
 
 
 class RunningTask(models.Model):

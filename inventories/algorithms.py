@@ -881,3 +881,106 @@ class InventoryAlgorithms(InventoryAlgorithmsBase):
         with connection.cursor() as cursor:
             cursor.execute(query, [catchment_geom.ewkt, *filter_params])
             return [(GEOSGeometry(row[0]), float(row[1])) for row in cursor.fetchall()]
+
+    @classmethod
+    def _intersecting_feature_rows(
+        cls,
+        geodataset,
+        catchment_geom,
+        conditions=(),
+        columns=(),
+        clip_area=False,
+    ):
+        """Return ``(4326 geom, area_m2_or_None, {col: val})`` for every feature
+        intersecting the catchment boundary.
+
+        Supports both ORM-backed datasets and local_relation datasets.
+        """
+        adapter = get_dataset_runtime_adapter(geodataset)
+        unique_columns = list(dict.fromkeys(c for c in columns if c))
+        if unique_columns:
+            cls._validate_columns(adapter, unique_columns)
+        if getattr(adapter, "uses_local_relation", False):
+            return cls._relation_feature_rows(
+                adapter, catchment_geom, conditions, unique_columns, clip_area=clip_area
+            )
+        model = adapter.model
+        accessor = cls._geometry_accessor(model)
+        queryset = model.objects.filter(**{f"{accessor}__intersects": catchment_geom})
+        queryset = cls._apply_conditions(queryset, adapter, conditions)
+        rows = []
+        for obj in queryset:
+            geom = cls._get_feature_geom(obj, accessor)
+            if geom is None or geom.empty:
+                continue
+            geom = geom if geom.srid == 4326 else geom.transform(4326, clone=True)
+            area = None
+            if clip_area:
+                parts = cls._polygon_parts(geom.intersection(catchment_geom))
+                if not parts:
+                    continue
+                geom = MultiPolygon(parts, srid=4326)
+                area = geom.transform(AREA_MEASUREMENT_SRID, clone=True).area
+            attrs = {col: getattr(obj, col, None) for col in unique_columns}
+            rows.append((geom, area, attrs))
+        return rows
+
+    @classmethod
+    def _relation_feature_rows(
+        cls, adapter, catchment_geom, conditions, columns, clip_area=False
+    ):
+        relation, geom_col, pk_col = cls._relation_columns(adapter)
+        filter_sql, filter_params = cls._relation_filter_sql(adapter, conditions)
+        col_selects = ", ".join(
+            f"t.{connection.ops.quote_name(col)}" for col in columns
+        )
+        extra_select = f", {col_selects}" if col_selects else ""
+        if clip_area:
+            clipped_cols = ", ".join(
+                f"clipped.{connection.ops.quote_name(col)}" for col in columns
+            )
+            outer_extra = f", {clipped_cols}" if clipped_cols else ""
+            query = f"""-- noinspection SqlResolve
+                WITH mask AS (SELECT ST_GeomFromEWKT(%s) AS geom)
+                SELECT ST_AsEWKT(ST_Multi(clipped.geom)) AS geom,
+                       ST_Area(clipped.geom::geography) AS area{outer_extra}
+                FROM (
+                    SELECT t.{pk_col} AS id,
+                           ST_Intersection(mask.geom, ST_Transform(t.{geom_col}, 4326)) AS geom{extra_select}
+                    FROM {relation} t, mask
+                    WHERE t.{geom_col} IS NOT NULL
+                      AND ST_Intersects(mask.geom, ST_Transform(t.{geom_col}, 4326))
+                      {filter_sql}
+                ) clipped
+                WHERE ST_Dimension(clipped.geom) = 2
+                ORDER BY clipped.id
+            """
+            with connection.cursor() as cursor:
+                cursor.execute(query, [catchment_geom.ewkt, *filter_params])
+                return [
+                    (
+                        GEOSGeometry(row[0]),
+                        float(row[1]),
+                        {col: row[2 + idx] for idx, col in enumerate(columns)},
+                    )
+                    for row in cursor.fetchall()
+                ]
+        query = f"""-- noinspection SqlResolve
+            WITH mask AS (SELECT ST_GeomFromEWKT(%s) AS geom)
+            SELECT ST_AsEWKT(ST_Transform(t.{geom_col}, 4326)) AS geom{extra_select}
+            FROM {relation} t, mask
+            WHERE t.{geom_col} IS NOT NULL
+              AND ST_Intersects(ST_Transform(t.{geom_col}, 4326), mask.geom)
+              {filter_sql}
+            ORDER BY t.{pk_col}
+        """
+        with connection.cursor() as cursor:
+            cursor.execute(query, [catchment_geom.ewkt, *filter_params])
+            return [
+                (
+                    GEOSGeometry(row[0]),
+                    None,
+                    {col: row[1 + idx] for idx, col in enumerate(columns)},
+                )
+                for row in cursor.fetchall()
+            ]

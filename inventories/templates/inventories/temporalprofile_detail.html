@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% load moderation_tags %}
+{% block title %}BRIT | Temporal Profile | {{ object.name }}{% endblock title %}
+{% block content %}
+  {% object_policy object as policy %}
+  <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <div>
+      <h2 class="mb-1">{{ object.name }}</h2>
+      <span class="text-muted">Distribution: {{ object.temporal_distribution }}</span>
+    </div>
+    <div class="d-flex gap-2">
+      {% if policy.can_edit %}
+        <a href="{% url 'temporalprofile-update' object.pk %}" class="btn btn-outline-primary btn-sm">Edit</a>
+      {% endif %}
+      <a href="{% url 'temporalprofile-list' %}" class="btn btn-outline-secondary btn-sm">Back to list</a>
+    </div>
+  </div>
+  <div class="card shadow-sm mb-4">
+    <div class="card-header"><strong>Timestep Shares</strong></div>
+    <div class="card-body">
+      <div class="table-responsive">
+        <table class="table table-sm">
+          <thead>
+            <tr>
+              <th>Timestep</th>
+              <th>Share</th>
+              <th>Std. dev.</th>
+              {% if policy.can_edit %}<th></th>{% endif %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for share in shares %}
+              <tr>
+                <td>{{ share.timestep.name }}</td>
+                <td>{{ share.share|floatformat:"-3g" }}</td>
+                <td>{% if share.standard_deviation is not None %}{{ share.standard_deviation|floatformat:"-3g" }}{% else %}—{% endif %}</td>
+                {% if policy.can_edit %}
+                  <td>
+                    <form method="post" action="{% url 'temporalprofile-remove-share' object.pk share.pk %}" class="m-0">
+                      {% csrf_token %}
+                      <button type="submit" class="btn btn-sm btn-outline-danger">Remove</button>
+                    </form>
+                  </td>
+                {% endif %}
+              </tr>
+            {% empty %}
+              <tr><td colspan="4" class="text-muted">No shares yet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if policy.can_edit %}
+        <form method="post" action="{% url 'temporalprofile-add-share' object.pk %}" class="row g-2 align-items-end mt-2">
+          {% csrf_token %}
+          <div class="col-md-4">
+            <label class="form-label small" for="id_share_ts">Timestep</label>
+            <select name="timestep" id="id_share_ts" class="form-select form-select-sm" required>
+              {% for ts in available_timesteps %}<option value="{{ ts.pk }}">{{ ts.name }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small" for="id_share_val">Share (0–1)</label>
+            <input type="number" step="any" name="share" id="id_share_val" class="form-control form-control-sm" required>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small" for="id_share_std">Std. dev.</label>
+            <input type="number" step="any" name="standard_deviation" id="id_share_std" class="form-control form-control-sm">
+          </div>
+          <div class="col-md-2">
+            <button type="submit" class="btn btn-primary btn-sm w-100">Add / Update</button>
+          </div>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+{% endblock content %}

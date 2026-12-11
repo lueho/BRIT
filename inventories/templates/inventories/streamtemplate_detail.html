@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% load moderation_tags %}
+{% block title %}BRIT | Stream Template | {{ object.name }}{% endblock title %}
+{% block content %}
+  {% object_policy object as policy %}
+  <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <div>
+      <h2 class="mb-1">{{ object.name }}</h2>
+      <span class="text-muted">Base: {{ object.get_base_kind_display }}{% if object.material %} · Material: {{ object.material }}{% endif %}</span>
+    </div>
+    <div class="d-flex gap-2">
+      {% if policy.can_edit %}
+        <a href="{% url 'streamtemplate-update' object.pk %}" class="btn btn-outline-primary btn-sm">Edit</a>
+      {% endif %}
+      <a href="{% url 'streamtemplate-list' %}" class="btn btn-outline-secondary btn-sm">Back to list</a>
+    </div>
+  </div>
+  <div class="card shadow-sm mb-3">
+    <div class="card-body">
+      <dl class="row mb-0">
+        <dt class="col-sm-3">Dataset</dt>
+        <dd class="col-sm-9">{{ object.geodataset|default:"—" }}</dd>
+        <dt class="col-sm-3">Temporal profile</dt>
+        <dd class="col-sm-9">{{ object.temporal_profile|default:"—" }}</dd>
+        <dt class="col-sm-3">Composition group</dt>
+        <dd class="col-sm-9">{{ object.composition_group|default:"—" }}</dd>
+        {% if object.description %}
+          <dt class="col-sm-3">Description</dt>
+          <dd class="col-sm-9">{{ object.description }}</dd>
+        {% endif %}
+      </dl>
+    </div>
+  </div>
+  <div class="card shadow-sm">
+    <div class="card-header"><strong>Factors</strong></div>
+    <div class="card-body">
+      <table class="table table-sm mb-0">
+        <thead>
+          <tr><th>Symbol</th><th>Origin</th><th>Value / Reference</th><th>Unit</th></tr>
+        </thead>
+        <tbody>
+          {% for f in factors %}
+            <tr>
+              <td><code>{{ f.symbol }}</code></td>
+              <td>{{ f.get_origin_display }}</td>
+              <td>
+                {% if f.library_factor %}{{ f.library_factor }}
+                {% elif f.lookup_table %}{{ f.lookup_table }}
+                {% elif f.feature_column %}<code>{{ f.feature_column }}</code>
+                {% elif f.value is not None %}{{ f.value|floatformat:"-3g" }}
+                {% else %}—{% endif %}
+              </td>
+              <td>{{ f.unit|default:"—" }}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="4" class="text-muted">No factors.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endblock content %}
