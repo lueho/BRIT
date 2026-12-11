@@ -274,6 +274,19 @@ class FactorLookupTableForm(UserCreatedObjectFormMixin, SimpleModelForm):
             raise forms.ValidationError("Provide at least one key column name.")
         return cols
 
+    def clean_temporal_distribution(self):
+        new_dist = self.cleaned_data.get("temporal_distribution")
+        if (
+            self.instance
+            and self.instance.pk
+            and new_dist != self.instance.temporal_distribution
+            and self.instance.entries.filter(timestep__isnull=False).exists()
+        ):
+            raise forms.ValidationError(
+                "Remove existing timestep entries before changing the temporal distribution."
+            )
+        return new_dist
+
 
 class TemporalProfileForm(UserCreatedObjectFormMixin, SimpleModelForm):
     class Meta:
@@ -290,6 +303,19 @@ class TemporalProfileForm(UserCreatedObjectFormMixin, SimpleModelForm):
         super().__init__(*args, **kwargs)
         self.fields["material"].queryset = Material.objects.order_by("name")
         self.fields["source"].queryset = Source.objects.order_by("title")
+
+    def clean_temporal_distribution(self):
+        new_dist = self.cleaned_data.get("temporal_distribution")
+        if (
+            self.instance
+            and self.instance.pk
+            and new_dist != self.instance.temporal_distribution
+            and self.instance.shares.exists()
+        ):
+            raise forms.ValidationError(
+                "Remove existing shares before changing the temporal distribution."
+            )
+        return new_dist
 
 
 class StreamTemplateForm(UserCreatedObjectFormMixin, SimpleModelForm):
