@@ -49,9 +49,16 @@ class CiAndDeployWorkflowTests(SimpleTestCase):
         workflow = _load_ci_workflow()
         deploy = workflow["jobs"]["deploy"]
 
-        concurrency = deploy["concurrency"]
-        self.assertEqual(concurrency["group"], "deploy")
-        self.assertFalse(concurrency["cancel-in-progress"])
+        concurrency = workflow["concurrency"]
+        self.assertEqual(
+            concurrency["group"],
+            "ci-${{ github.event.pull_request.number || github.ref }}",
+        )
+        self.assertEqual(
+            concurrency["cancel-in-progress"],
+            "${{ github.event_name == 'pull_request' }}",
+        )
+        self.assertNotIn("concurrency", deploy)
 
         merge_step = deploy["steps"][-1]
         self.assertEqual(
