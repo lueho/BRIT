@@ -36,6 +36,7 @@ from rest_framework.views import APIView
 
 from layer_manager.models import Layer, LayerAggregatedValue
 from maps.models import Catchment, GeoDataset, Region
+from maps.runtime_adapters import get_dataset_runtime_adapter
 from maps.serializers import BaseResultMapSerializer
 from maps.views import GeoDataSetAutocompleteView, MapMixin
 from materials.models import Material, MaterialComponentGroup, SampleSeries
@@ -467,6 +468,10 @@ def _parse_kwarg_rows(request, geodataset=None):
                 }
             )
         elif origin == FactorOrigin.LOOKUP_TABLE:
+            if geodataset is None:
+                raise InvalidParameterValue(
+                    "Lookup table factors require a geodataset."
+                )
             table = _get_posted_object_or_404(
                 FactorLookupTable, lookup_id, queryset=visible_lookups
             )
@@ -475,6 +480,14 @@ def _parse_kwarg_rows(request, geodataset=None):
                     f"Invalid parameter name '{name}'. Use letters, digits and "
                     "underscores only, starting with a letter (max 28 characters)."
                 )
+            try:
+                InventoryAlgorithms._validate_columns(
+                    get_dataset_runtime_adapter(geodataset), table.key_columns
+                )
+            except ImproperlyConfigured as exc:
+                raise InvalidParameterValue(
+                    f"Lookup table '{table.name}' is incompatible with this dataset: {exc}"
+                ) from None
             specs.append(
                 {
                     "origin": FactorOrigin.LOOKUP_TABLE,
