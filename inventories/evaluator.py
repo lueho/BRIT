@@ -353,9 +353,7 @@ def _evaluate_per_feature(spec, catchment_geom):
     )
 
     scalar_factors = _chain(spec)
-    scalar_factors_no_std = [
-        {**f, "standard_deviation": None} for f in scalar_factors
-    ]
+    scalar_factors_no_std = [{**f, "standard_deviation": None} for f in scalar_factors]
     shared_rel_variance = 0.0
     shared_has_deviation = False
     for f in scalar_factors:
@@ -594,9 +592,7 @@ def _evaluate_per_feature(spec, catchment_geom):
     }
     if has_deviation or shared_has_deviation:
         correlated_variance = (total_production**2) * shared_rel_variance
-        _append_deviation(
-            result, (total_variance + correlated_variance) ** 0.5, unit
-        )
+        _append_deviation(result, (total_variance + correlated_variance) ** 0.5, unit)
     return result
 
 

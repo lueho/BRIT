@@ -676,9 +676,15 @@ class StreamTemplateTestCase(Step2TestBase):
             unit="Mg / (hectare * year)",
         )
         # Form-entered JSON keys arrive as strings (e.g. "2" for numeric 2.0).
-        FactorLookupEntry.objects.create(table=table, key={"surface_ha": "2"}, value=10.0)
-        FactorLookupEntry.objects.create(table=table, key={"surface_ha": "4"}, value=20.0)
-        FactorLookupEntry.objects.create(table=table, key={"surface_ha": "5"}, value=30.0)
+        FactorLookupEntry.objects.create(
+            table=table, key={"surface_ha": "2"}, value=10.0
+        )
+        FactorLookupEntry.objects.create(
+            table=table, key={"surface_ha": "4"}, value=20.0
+        )
+        FactorLookupEntry.objects.create(
+            table=table, key={"surface_ha": "5"}, value=30.0
+        )
 
         stream = InventoryStream.objects.create(
             scenario=self.scenario,
