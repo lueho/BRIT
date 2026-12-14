@@ -1143,6 +1143,9 @@ class RegionPublishedFilterView(PublishedObjectFilterView):
     filterset_class = RegionFilterSet
     explorer_url = reverse_lazy("maps-explorer")
 
+    def get_queryset(self):
+        return super().get_queryset().select_related(None).prefetch_related("owner")
+
 
 class RegionPrivateFilterView(PrivateObjectFilterView):
     model = Region
