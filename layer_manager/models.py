@@ -436,6 +436,7 @@ class LayerAggregatedDistribution(models.Model):
             id__in=[
                 share["component"]
                 for share in self.shares.values("component").distinct()
+                if share["component"] is not None
             ]
         )
 
@@ -444,7 +445,6 @@ class LayerAggregatedDistribution(models.Model):
         dist = []
         for component in self.components:
             component_dist = {"label": component.name, "data": {}, "unit": "Mg/a"}
-            # data = {}
             for timestep in self.distribution.timestep_set.all():
                 try:
                     share = self.shares.get(
@@ -453,8 +453,23 @@ class LayerAggregatedDistribution(models.Model):
                     component_dist["data"][timestep.name] = share.average
                 except DistributionShare.DoesNotExist:
                     pass
-            # component_dist['data'].append(data)
             dist.append(component_dist)
+        if self.shares.filter(component__isnull=True).exists():
+            label = (
+                self.layer.feedstock.name
+                if self.layer and self.layer.feedstock
+                else "Total"
+            )
+            unsplit_dist = {"label": label, "data": {}, "unit": "Mg/a"}
+            for timestep in self.distribution.timestep_set.all():
+                try:
+                    share = self.shares.get(
+                        component__isnull=True, distribution_set__timestep=timestep
+                    )
+                    unsplit_dist["data"][timestep.name] = share.average
+                except DistributionShare.DoesNotExist:
+                    unsplit_dist["data"][timestep.name] = 0.0
+            dist.append(unsplit_dist)
         return dist
 
 
