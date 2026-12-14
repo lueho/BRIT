@@ -21,13 +21,27 @@ function formatList(value, separator) {
         return '';
     }
 
-    return `<ul class="list-disc pl-4">
-        ${items.map(item => `<li>${item.trim()}</li>`).join('')}
-    </ul>`;
+    const list = document.createElement('ul');
+    list.className = 'list-disc pl-4';
+    items.forEach(item => {
+        const li = document.createElement('li');
+        li.textContent = item.trim();
+        list.appendChild(li);
+    });
+    return list;
 }
 
 function truncateUrl(url, maxLength = 40) {
     return url.length > maxLength ? url.substring(0, maxLength) + '...' : url;
+}
+
+function isHttpUrl(url) {
+    try {
+        const { protocol } = new URL(url);
+        return protocol === 'http:' || protocol === 'https:';
+    } catch (_) {
+        return false;
+    }
 }
 
 function formatUrls(urlString) {
@@ -39,17 +53,34 @@ function formatUrls(urlString) {
         return '';
     }
 
-    return urls
-        .map(url => `<li>
-            <a href="${url}"
-               title="${url}"
-               target="_blank" 
-               rel="noopener noreferrer"
-               class="url-link hover:text-blue-600">
-                ${truncateUrl(url)}
-            </a>
-        </li>`)
-        .join('');
+    const list = document.createElement('ul');
+    list.className = 'list-disc pl-4';
+    urls.forEach(url => {
+        const li = document.createElement('li');
+        if (isHttpUrl(url)) {
+            const a = document.createElement('a');
+            a.href = url;
+            a.title = url;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.className = 'url-link hover:text-blue-600';
+            a.textContent = truncateUrl(url);
+            li.appendChild(a);
+        } else {
+            li.textContent = url;
+        }
+        list.appendChild(li);
+    });
+    return list;
+}
+
+// Formatters return either plain values (rendered as text) or DOM nodes.
+function appendFormattedValue(parent, value) {
+    if (value && typeof value === 'object' && typeof value.nodeType === 'number') {
+        parent.appendChild(value);
+    } else {
+        parent.appendChild(document.createTextNode(String(value)));
+    }
 }
 
 const DEFAULT_FIELD_FORMAT = (value) => value || '';
