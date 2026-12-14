@@ -118,7 +118,7 @@ docker compose run --rm assets node scripts/build_assets.mjs [--watch]
 
 ## CI / drift protection
 
-The `assets` GitHub Actions workflow (`.github/workflows/assets.yml`) rebuilds
+The `verify-assets` job in `.github/workflows/ci.yml` rebuilds
 all assets in the pinned image and runs `git diff --exit-code`. If the
 committed output does not match a fresh build, the job fails with a hint to run
 `make assets`. This catches both "forgot to rebuild" and "edited a generated
