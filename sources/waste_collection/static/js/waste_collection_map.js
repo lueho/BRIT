@@ -208,7 +208,7 @@ function featureClickHandler(e, featureGroup) {
     } catch (_) { /* ignore */ }
 
     let catchment = "No features found";
-    let html = "";
+    const links = [];
 
     if (intersectingFeatures.size === 0) {
         // Nothing found; keep defaults
@@ -223,37 +223,58 @@ function featureClickHandler(e, featureGroup) {
         }
         try {
             catchment = layer.feature.properties.catchment;
-            const waste_category = layer.feature.properties.waste_category;
-            const collection_system = layer.feature.properties.collection_system;
-            const detailUrl = getDetailUrlForId(fid);
-            html = `<a href="${detailUrl}">${waste_category} - ${collection_system}</a>`;
+            links.push(buildFeaturePopupLink(layer.feature.properties, false));
         } catch (_) { /* ignore */ }
     } else {
         // Multiple overlaps: list all choices without pre-highlighting
         try { catchment = [...intersectingFeatures][0].feature.properties.catchment; } catch (_) { }
-        html = [...intersectingFeatures].map(f => {
+        [...intersectingFeatures].forEach(f => {
             try {
-                const fid = f.feature.properties.id;
-                const waste_category = f.feature.properties.waste_category;
-                const collection_system = f.feature.properties.collection_system;
-                const detailUrl = getDetailUrlForId(fid);
-                return `<a href="${detailUrl}" data-wc-select="${fid}">${waste_category} - ${collection_system}</a>`;
-            } catch (_) { return ''; }
-        }).filter(Boolean).join('<br>');
+                links.push(buildFeaturePopupLink(f.feature.properties, true));
+            } catch (_) { /* ignore */ }
+        });
     }
 
     try {
-        map.openPopup(`<strong>${catchment}</strong><br/>${html}`, e.latlng, { offset: L.point(0, -24) });
+        map.openPopup(buildFeatureClickPopupContent(catchment, links), e.latlng, { offset: L.point(0, -24) });
     } catch (_) { /* ignore */ }
+}
+
+// Feature names come from user-created records, so popup and tooltip content is
+// built as DOM nodes with textContent and never parsed as HTML.
+function buildFeatureTextNode(tagName, value) {
+    const node = document.createElement(tagName);
+    node.textContent = value === null || value === undefined ? '' : String(value);
+    return node;
+}
+
+function buildFeaturePopupLink(properties, selectable) {
+    const fid = properties.id;
+    const link = buildFeatureTextNode('a', `${properties.waste_category} - ${properties.collection_system}`);
+    link.href = getDetailUrlForId(fid);
+    if (selectable) {
+        link.dataset.wcSelect = String(fid);
+    }
+    return link;
+}
+
+function buildFeatureClickPopupContent(catchment, links) {
+    const container = document.createElement('div');
+    container.appendChild(buildFeatureTextNode('strong', catchment));
+    links.forEach(link => {
+        container.appendChild(document.createElement('br'));
+        container.appendChild(link);
+    });
+    return container;
 }
 
 function createFeatureLayerBindings(featuresLayer) {
     featuresLayer.bindTooltip(function (layer) {
-        return layer.feature.properties.catchment.toString();
+        return buildFeatureTextNode('span', layer.feature.properties.catchment);
     });
 
     featuresLayer.bindPopup(function (layer) {
-        return layer.feature.properties.catchment.toString();
+        return buildFeatureTextNode('span', layer.feature.properties.catchment);
     });
 
     featuresLayer.on('click', e => featureClickHandler(e, featuresLayer));
