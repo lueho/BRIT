@@ -546,6 +546,43 @@ class RegionCRUDViewsTestCase(AbstractTestCases.UserCreatedObjectCRUDViewTestCas
         "geom": "MULTIPOLYGON(((0 0, 0 100, 100 100, 100 0, 0 0)))",
     }
 
+    def test_published_list_fetches_page_owners_without_joining_before_pagination(self):
+        regions = Region.objects.bulk_create(
+            [
+                Region(name="A Region", country="DE", publication_status="published")
+                for _ in range(12)
+            ]
+            + [
+                Region(name="A Region", country="DE", publication_status="private"),
+                Region(name="A Region", country="FR", publication_status="published"),
+            ]
+        )
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(
+                reverse("region-list"),
+                {"scope": "published", "country": "DE", "name": "A Region", "page": 2},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["paginator"].count, 12)
+        page = list(response.context["page_obj"])
+        self.assertEqual(len(page), 2)
+        self.assertLessEqual(
+            {region.pk for region in page}, {r.pk for r in regions[:12]}
+        )
+        self.assertTrue(all("owner" in region._state.fields_cache for region in page))
+        (page_sql,) = [
+            query["sql"]
+            for query in queries
+            if 'FROM "maps_region"' in query["sql"] and "OFFSET 10" in query["sql"]
+        ]
+        self.assertNotIn('JOIN "auth_user"', page_sql)
+        owner_queries = [
+            query["sql"] for query in queries if 'FROM "auth_user"' in query["sql"]
+        ]
+        self.assertEqual(len(owner_queries), 1)
+
     def test_detail_view_renders_region_attribute_values(self):
         region_property = RegionProperty.objects.create(
             name="Population density",

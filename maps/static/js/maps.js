@@ -1033,7 +1033,7 @@ function renderFeatureDetails(data) {
 
                 p.appendChild(strong);
                 p.appendChild(document.createElement('br'));
-                p.innerHTML += formatted;
+                appendFormattedValue(p, formatted);
 
                 fragment.appendChild(p);
             }
