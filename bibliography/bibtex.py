@@ -396,7 +396,6 @@ def _split_author_chunks_best_effort(raw_value: str) -> list[str]:
     chunks = []
     start = 0
     depth = 0
-    in_quote = False
     escape = False
     index = 0
 
@@ -408,13 +407,6 @@ def _split_author_chunks_best_effort(raw_value: str) -> list[str]:
             continue
         if char == "\\":
             escape = True
-            index += 1
-            continue
-        if char == '"' and depth == 0:
-            in_quote = not in_quote
-            index += 1
-            continue
-        if in_quote:
             index += 1
             continue
         if char == "{":

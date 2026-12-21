@@ -97,6 +97,22 @@ class ParseBibtexArticleEntryTestCase(TestCase):
         )
         self.assertEqual(parsed["authors"][1]["last_names"], "Lovelace")
 
+    def test_parses_authors_after_literal_quote_in_braced_author_list(self):
+        entry = """@article{example,
+            title={Notes}, journal={Memoirs}, year=2020,
+            author={Lovelace, Ada "A and Hopper, Grace}
+        }"""
+
+        parsed = parse_bibtex_article_entry(entry)
+
+        self.assertEqual(
+            [
+                (author["first_names"], author["last_names"])
+                for author in parsed["authors"]
+            ],
+            [('Ada "A', "Lovelace"), ("Grace", "Hopper")],
+        )
+
     def test_parses_concatenated_values(self):
         entry = """@article{example,
             title="Issue #" # 42
