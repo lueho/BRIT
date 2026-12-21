@@ -8,6 +8,7 @@ class BibtexArticleParseError(ValueError):
 
 _ENTRY_HEADER_RE = re.compile(r"@\s*([A-Za-z]+)\s*([{(])")
 _FIELD_NAME_RE = re.compile(r"[A-Za-z0-9_-]+")
+_FIELD_ASSIGNMENT_RE = re.compile(rf"{_FIELD_NAME_RE.pattern}\s*=")
 _DATE_RE = re.compile(
     r"^\s*(?P<year>\d{4})(?:[-/](?P<month>\d{1,2})(?:[-/](?P<day>\d{1,2}))?)?\s*$"
 )
@@ -274,7 +275,11 @@ def _parse_bibtex_value(text: str, index: int) -> tuple[str, int]:
         index += 1
         while index < len(text) and text[index].isspace():
             index += 1
-        if index >= len(text) or text[index] in ",#":
+        if (
+            index >= len(text)
+            or text[index] in ",#"
+            or _FIELD_ASSIGNMENT_RE.match(text, index)
+        ):
             raise BibtexArticleParseError("Missing BibTeX value after '#'.")
 
 

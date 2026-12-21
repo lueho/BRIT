@@ -131,6 +131,18 @@ class ParseBibtexArticleEntryTestCase(TestCase):
                     f"@article{{example, title={title}, journal={{Memoirs}}, year=2020}}"
                 )
 
+    def test_rejects_field_assignment_after_concatenation_operator(self):
+        entry = """@article{example,
+            title={Notes}, journal={Memoirs}, year=2020,
+            abstract="Summary" #
+            volume = 42
+        }"""
+
+        with self.assertRaisesMessage(
+            BibtexArticleParseError, "Missing BibTeX value after '#'."
+        ):
+            parse_bibtex_article_entry(entry)
+
     def test_rejects_mismatched_entry_delimiters(self):
         for opener, closer in [("(", "}"), ("{", ")")]:
             with (
