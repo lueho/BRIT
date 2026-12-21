@@ -12,6 +12,8 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_PYTHON_DOWNLOADS=0 \
     UV_PROJECT_ENVIRONMENT=/opt/venv
 
+RUN python -m pip uninstall --yes pip
+
 # Optional build-time flag: set to "true" to include dev dependencies
 ARG INSTALL_DEV=false
 
@@ -59,6 +61,8 @@ ARG INSTALL_PDF_PARSING=false
 # Python environment configuration
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
+
+RUN python -m pip uninstall --yes pip
 
 # Minimum runtime OS libraries and non-root user setup. Apt timeouts/retries
 # guard CI image builds against stalling mirror downloads.
