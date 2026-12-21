@@ -1308,6 +1308,26 @@ def dated_region_geom_expression(on_date, region_path=""):
     )
 
 
+def dated_catchment_revisions(on_date, visibility):
+    """Return ordered revisions for a correlated Catchment queryset."""
+    return (
+        CatchmentRevision.objects.valid_on(on_date)
+        .filter(visibility, catchment_id=OuterRef("pk"))
+        .order_by(F("effective_from").desc(nulls_last=True), "-pk")
+    )
+
+
+def dated_catchment_geom_expression(on_date, revisions):
+    """Prefer an effective catchment revision, falling back to its Region."""
+    return Coalesce(
+        Subquery(
+            revisions.values("geom")[:1], output_field=MultiPolygonField(srid=4326)
+        ),
+        dated_region_geom_expression(on_date, region_path="region"),
+        output_field=MultiPolygonField(srid=4326),
+    )
+
+
 class GeoDataset(NamedUserCreatedObject):
     """
     Holds meta information about datasets from the core module or scenario extensions.

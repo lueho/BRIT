@@ -1,5 +1,6 @@
 """Temporal catchment boundary snapshots and their integrity rules."""
 
+import json
 from datetime import date
 
 from django.contrib.admin.sites import AdminSite
@@ -7,10 +8,18 @@ from django.contrib.auth.models import User
 from django.contrib.gis.geos import GEOSGeometry
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from django.urls import reverse
 
 from maps.admin import CatchmentRevisionModelAdmin
-from maps.models import Catchment, CatchmentRevision, LauRegion
+from maps.models import (
+    Catchment,
+    CatchmentRevision,
+    GeoPolygon,
+    LauRegion,
+    Region,
+    RegionBoundary,
+)
 from utils.object_management.models import UserCreatedObject
 
 
@@ -22,6 +31,90 @@ def square(xmin, ymin, xmax, ymax):
         ")))",
         srid=4326,
     )
+
+
+@override_settings(GEOJSON_CACHE="default")
+class CatchmentDatedGeoJSONTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.current = square(0, 0, 2, 1)
+        cls.historical = square(0, 0, 1, 1)
+        region = Region.objects.create(
+            name="Current region",
+            borders=GeoPolygon.objects.create(geom=cls.current),
+            publication_status=UserCreatedObject.STATUS_PUBLISHED,
+        )
+        cls.catchment = Catchment.objects.create(
+            name="Temporal catchment",
+            region=region,
+            publication_status=UserCreatedObject.STATUS_PUBLISHED,
+        )
+        CatchmentRevision.objects.create(
+            catchment=cls.catchment,
+            name="Boundary through 2023",
+            effective_from=date(2020, 1, 1),
+            effective_to=date(2024, 1, 1),
+            geom=cls.historical,
+            publication_status=UserCreatedObject.STATUS_ARCHIVED,
+        )
+        CatchmentRevision.objects.create(
+            catchment=cls.catchment,
+            name="Boundary from 2024",
+            effective_from=date(2024, 1, 1),
+            geom=cls.current,
+            publication_status=UserCreatedObject.STATUS_PUBLISHED,
+        )
+
+    def test_geojson_resolves_the_catchment_revision_for_the_requested_date(self):
+        url = reverse("api-catchment-geojson")
+        for params, geom in (
+            ({"date": "2022-12-31"}, self.historical),
+            ({"date": "2024-01-01"}, self.current),
+            ({}, self.current),
+        ):
+            with self.subTest(params=params):
+                response = self.client.get(url, {"id": self.catchment.pk, **params})
+
+                self.assertEqual(response.status_code, 200)
+                features = response.json()["features"]
+                self.assertEqual(len(features), 1)
+                self.assertEqual(features[0]["geometry"], json.loads(geom.geojson))
+
+    def test_publishing_a_revision_replaces_the_cached_region_fallback(self):
+        RegionBoundary.objects.create(
+            region=self.catchment.region,
+            name="Historical region boundary",
+            geom=self.historical,
+            publication_status=UserCreatedObject.STATUS_PUBLISHED,
+        )
+        revision_geom = square(0, 0, 3, 1)
+        revision = CatchmentRevision.objects.create(
+            catchment=self.catchment,
+            name="Earlier boundary",
+            effective_to=date(2020, 1, 1),
+            geom=revision_geom,
+            publication_status=UserCreatedObject.STATUS_PRIVATE,
+        )
+        url = reverse("api-catchment-geojson")
+        params = {"id": self.catchment.pk, "date": "2019-12-31"}
+
+        self.assertEqual(self.client.get(url, params).status_code, 200)
+        before = self.client.get(url, params)
+        self.assertEqual(before["X-Cache-Status"], "HIT")
+        self.assertEqual(
+            before.json()["features"][0]["geometry"],
+            json.loads(self.historical.geojson),
+        )
+
+        revision.publication_status = UserCreatedObject.STATUS_PUBLISHED
+        revision.save()
+
+        after = self.client.get(url, params)
+        self.assertEqual(after.status_code, 200)
+        self.assertNotEqual(before["X-Data-Version"], after["X-Data-Version"])
+        self.assertEqual(
+            after.json()["features"][0]["geometry"], json.loads(revision_geom.geojson)
+        )
 
 
 class CatchmentRevisionValidityTests(TestCase):
