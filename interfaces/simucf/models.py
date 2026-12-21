@@ -28,6 +28,7 @@ class InputMaterialManager(Manager):
         compatible_measurements = ComponentMeasurement.objects.filter(
             group__name="Biochemical Composition",
             component__name__in=component_names,
+            excluded_from_normalization=False,
         ).exclude(
             component__in=MaterialComponent.objects.exclude(name__in=component_names)
         )

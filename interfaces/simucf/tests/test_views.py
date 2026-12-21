@@ -93,6 +93,53 @@ class SimuCFModelFormViewTestCase(ViewWithPermissionsTestCase):
             'attachment; filename="simucf-input.txt"',
         )
 
+    def test_sample_with_only_excluded_measurement_is_hidden_and_rejected(self):
+        sample = Sample.objects.create(
+            name="Excluded Measurement Sample",
+            material=self.input_material.material,
+            series=self.input_material.series,
+            publication_status="published",
+        )
+        group = self.input_material.composition.group
+        Composition.objects.create(group=group, sample=sample)
+        measurement = ComponentMeasurement.objects.get(
+            sample=self.input_material, component__name="Carbohydrates"
+        )
+        ComponentMeasurement.objects.create(
+            sample=sample,
+            group=group,
+            component=measurement.component,
+            unit=measurement.unit,
+            average=measurement.average,
+            excluded_from_normalization=True,
+        )
+        url = reverse("simucf-form")
+
+        with self.subTest("form choices"):
+            self.assertNotContains(self.client.get(url), sample.name)
+
+        with self.subTest("direct export"):
+            response = self.client.post(
+                url,
+                data={
+                    "input_material": sample.pk,
+                    "amount": 100,
+                    "length_of_treatment": 30,
+                },
+            )
+            attachment_weights = next(
+                (
+                    line
+                    for line in response.content.decode().splitlines()
+                    if line.split("\t") == ["0,000"] * 9
+                ),
+                "",
+            )
+            self.assertNotIn("Content-Disposition", response, attachment_weights)
+            self.assertEqual(response.status_code, 200)
+            error = response.context["form"].errors.as_data()["input_material"][0]
+            self.assertEqual(error.code, "invalid_choice")
+
     def test_private_input_material_is_hidden_and_rejected_for_anonymous_user(self):
         url = reverse("simucf-form")
         get_response = self.client.get(url)
