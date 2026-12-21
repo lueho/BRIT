@@ -14,6 +14,8 @@ RUN npm install --global --no-fund --no-audit \
 
 WORKDIR /app
 
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
+
 # The repository is bind-mounted at runtime (see compose.yml `assets` service);
 # the build script itself lives under scripts/ and uses only Node built-ins.
 CMD ["node", "scripts/build_assets.mjs", "--watch"]
