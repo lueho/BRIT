@@ -12,7 +12,7 @@ RUN apk upgrade --no-cache busybox busybox-binsh ssl_client
 #   - esbuild : minifies CSS and JS
 RUN npm install --global --no-fund --no-audit \
     sass@1.100.0 \
-    esbuild@0.28.0
+    esbuild@0.28.1
 
 WORKDIR /app
 
