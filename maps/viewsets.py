@@ -1,7 +1,7 @@
 from datetime import date
 from types import SimpleNamespace
 
-from django.db.models import Count, Max, OuterRef, Prefetch, Subquery
+from django.db.models import Count, Max, OuterRef, Prefetch, Q, Subquery, Sum
 from django.http import HttpResponseRedirect
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -18,6 +18,7 @@ from .geojson_assets import (
 from .mixins import CachedGeoJSONMixin, get_unbounded_geojson_rejection_response
 from .models import (
     Catchment,
+    CatchmentRevision,
     Location,
     NutsRegion,
     NutsVintage,
@@ -25,6 +26,8 @@ from .models import (
     RegionAttributeTextValue,
     RegionAttributeValue,
     RegionBoundary,
+    dated_catchment_geom_expression,
+    dated_catchment_revisions,
     dated_region_geom_expression,
 )
 from .serializers import (
@@ -101,10 +104,11 @@ class DatedRegionGeoJSONMixin(CachedGeoJSONMixin):
         if self._geojson_date is None:
             return queryset
         return queryset.annotate(
-            dated_geom=dated_region_geom_expression(
-                self._geojson_date, self.region_path
-            )
+            dated_geom=self._dated_geom_expression(self._geojson_date)
         ).exclude(dated_geom__isnull=True)
+
+    def _dated_geom_expression(self, on_date):
+        return dated_region_geom_expression(on_date, self.region_path)
 
     def get_geojson_serializer_class(self):
         if getattr(self, "_geojson_date", None) is not None:
@@ -249,13 +253,43 @@ class CatchmentViewSet(DatedRegionGeoJSONMixin, UserCreatedObjectViewSet):
         catchment_id = filters.get("id")
         return get_catchment_cache_key(catchment_id, filters)
 
+    def _dated_revisions(self, on_date):
+        return dated_catchment_revisions(
+            on_date, Q(publication_status__in=CatchmentRevision.IMMUTABLE_STATUSES)
+        )
+
+    def _dated_geom_expression(self, on_date):
+        return dated_catchment_geom_expression(on_date, self._dated_revisions(on_date))
+
+    def get_stats_queryset(self, request):
+        queryset = super().get_stats_queryset(request)
+        if self._geojson_date is None:
+            return queryset
+        revisions = self._dated_revisions(self._geojson_date)
+        return queryset.annotate(
+            revision_id=Subquery(revisions.values("pk")[:1]),
+            revision_modified=Subquery(revisions.values("lastmodified_at")[:1]),
+        )
+
     def _version_aggregates(self):
         """Catchment geometries derive from the related Region geometry, so the
         version additionally tracks the related Region modification time."""
-        return {
+        aggregates = {
             **super()._version_aggregates(),
             "max_region_mod": Max("region__lastmodified_at"),
         }
+        if getattr(self, "_geojson_date", None) is not None:
+            aggregates["revision_id_sum"] = Sum("revision_id")
+            aggregates["max_revision_mod"] = Max("revision_modified")
+        return aggregates
+
+    def _version_token(self, agg):
+        version = super()._version_token(agg)
+        if "revision_id_sum" in agg:
+            return geojson_version_token(
+                agg, (version, agg["revision_id_sum"], agg["max_revision_mod"])
+            )
+        return version
 
     def _version_timestamp(self, agg):
         ts = super()._version_timestamp(agg)

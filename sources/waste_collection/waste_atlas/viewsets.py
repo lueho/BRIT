@@ -3,7 +3,6 @@ import json
 from datetime import date
 
 from django.conf import settings
-from django.contrib.gis.db.models import MultiPolygonField
 from django.contrib.gis.geos import GeometryCollection, MultiPolygon, Polygon
 from django.core.exceptions import ImproperlyConfigured
 from django.db.models import (
@@ -21,7 +20,6 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce
 from rest_framework import permissions, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -38,6 +36,8 @@ from maps.models import (
     RegionAttributeValue,
     RegionBoundary,
     RegionProperty,
+    dated_catchment_geom_expression,
+    dated_catchment_revisions,
     dated_region_geom_expression,
 )
 from maps.population.models import TemporalBasis
@@ -501,23 +501,11 @@ def _with_catchment_revision(queryset, year, user=None):
     served as features with a ``null`` shape and inflate the feature count the
     unbounded-request guard works on.
     """
-    revisions = (
-        CatchmentRevision.objects.valid_on(_atlas_reference_date(year))
-        .filter(_revision_q(user), catchment_id=OuterRef("pk"))
-        .order_by(F("effective_from").desc(nulls_last=True), "-pk")
-    )
+    reference_date = _atlas_reference_date(year)
+    revisions = dated_catchment_revisions(reference_date, _revision_q(user))
     return queryset.annotate(
         catchment_revision_id=Subquery(revisions.values("pk")[:1]),
-        atlas_geom=Coalesce(
-            Subquery(
-                revisions.values("geom")[:1],
-                output_field=MultiPolygonField(srid=4326),
-            ),
-            dated_region_geom_expression(
-                _atlas_reference_date(year), region_path="region"
-            ),
-            output_field=MultiPolygonField(srid=4326),
-        ),
+        atlas_geom=dated_catchment_geom_expression(reference_date, revisions),
     ).exclude(atlas_geom__isnull=True)
 
 
