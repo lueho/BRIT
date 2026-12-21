@@ -6,6 +6,7 @@ class BibtexArticleParseError(ValueError):
     pass
 
 
+_ENTRY_HEADER_RE = re.compile(r"@\s*([A-Za-z]+)\s*([{(])")
 _FIELD_NAME_RE = re.compile(r"[A-Za-z0-9_-]+")
 _DATE_RE = re.compile(
     r"^\s*(?P<year>\d{4})(?:[-/](?P<month>\d{1,2})(?:[-/](?P<day>\d{1,2}))?)?\s*$"
@@ -84,27 +85,41 @@ def parse_bibtex_article_entries(raw_entries: str) -> list[dict]:
                 "BibTeX input must contain only @article entries."
             )
 
-        raw_entry, index = _extract_bibtex_entry(entry_text, index)
-        entries.append(_parse_single_bibtex_article_entry(raw_entry))
+        entry_type, body, index = _extract_bibtex_entry(entry_text, index)
+        entries.append(_parse_single_bibtex_article_entry(entry_type, body))
 
     if not entries:
         raise BibtexArticleParseError("BibTeX entry cannot be empty.")
     return entries
 
 
-def _extract_bibtex_entry(text: str, start_index: int) -> tuple[str, int]:
-    match = re.match(r"@\s*([A-Za-z]+)\s*\{", text[start_index:])
+def _extract_bibtex_entry(text: str, start_index: int) -> tuple[str, str, int]:
+    match = _ENTRY_HEADER_RE.match(text, start_index)
     if not match:
         raise BibtexArticleParseError("Invalid BibTeX entry header.")
 
-    open_brace_index = start_index + match.end() - 1
-    close_brace_index = _find_matching_brace(text, open_brace_index)
-    return text[start_index : close_brace_index + 1], close_brace_index + 1
+    entry_type, opener = match.groups()
+    closer = "}" if opener == "{" else ")"
+    body_start = index = match.end()
+    while index < len(text):
+        char = text[index]
+        if char == closer:
+            return entry_type.lower(), text[body_start:index].strip(), index + 1
+        if char == "{":
+            index = _find_matching_brace(text, index) + 1
+        elif char == '"':
+            index = _find_closing_quote(text, index) + 1
+        elif char == "}":
+            raise BibtexArticleParseError("BibTeX entry has unmatched braces.")
+        else:
+            index += 2 if char == "\\" else 1
+
+    delimiter = "braces" if opener == "{" else "parentheses"
+    raise BibtexArticleParseError(f"BibTeX entry has unmatched {delimiter}.")
 
 
 def _find_matching_brace(text: str, open_index: int) -> int:
     depth = 0
-    in_quote = False
     escape = False
     for index in range(open_index, len(text)):
         char = text[index]
@@ -113,11 +128,6 @@ def _find_matching_brace(text: str, open_index: int) -> int:
             continue
         if char == "\\":
             escape = True
-            continue
-        if char == '"':
-            in_quote = not in_quote
-            continue
-        if in_quote:
             continue
         if char == "{":
             depth += 1
@@ -129,27 +139,23 @@ def _find_matching_brace(text: str, open_index: int) -> int:
     raise BibtexArticleParseError("BibTeX entry has unmatched braces.")
 
 
-def _parse_single_bibtex_article_entry(raw_entry: str) -> dict:
-    entry = (raw_entry or "").strip()
-    if not entry:
-        raise BibtexArticleParseError("BibTeX entry cannot be empty.")
-    if not entry.startswith("@"):
-        raise BibtexArticleParseError("BibTeX entry must start with '@'.")
+def _find_closing_quote(text: str, open_index: int) -> int:
+    index = open_index + 1
+    while index < len(text):
+        char = text[index]
+        if char == '"':
+            return index
+        if char == "{":
+            index = _find_matching_brace(text, index) + 1
+        else:
+            index += 2 if char == "\\" else 1
+    raise BibtexArticleParseError("BibTeX quoted field has no closing quote.")
 
-    match = re.match(r"@\s*([A-Za-z]+)\s*\{", entry)
-    if not match:
-        raise BibtexArticleParseError("Invalid BibTeX entry header.")
 
-    entry_type = match.group(1).lower()
+def _parse_single_bibtex_article_entry(entry_type: str, body: str) -> dict:
     if entry_type != "article":
         raise BibtexArticleParseError("Only BibTeX @article entries are supported.")
 
-    open_brace_index = match.end() - 1
-    close_brace_index = _find_matching_brace(entry, open_brace_index)
-    if entry[close_brace_index + 1 :].strip():
-        raise BibtexArticleParseError("Invalid trailing content after BibTeX entry.")
-
-    body = entry[open_brace_index + 1 : close_brace_index].strip()
     citation_key, fields_part = _split_citation_key_and_fields(body)
     fields = _parse_bibtex_fields(fields_part)
 
@@ -254,32 +260,37 @@ def _parse_bibtex_fields(fields_part: str) -> dict:
 
 
 def _parse_bibtex_value(text: str, index: int) -> tuple[str, int]:
+    if text[index] == "#":
+        raise BibtexArticleParseError("Missing BibTeX value before '#'.")
+
+    parts = []
+    while True:
+        part, index = _parse_bibtex_value_part(text, index)
+        parts.append(part)
+        while index < len(text) and text[index].isspace():
+            index += 1
+        if index >= len(text) or text[index] != "#":
+            return "".join(parts), index
+        index += 1
+        while index < len(text) and text[index].isspace():
+            index += 1
+        if index >= len(text) or text[index] in ",#":
+            raise BibtexArticleParseError("Missing BibTeX value after '#'.")
+
+
+def _parse_bibtex_value_part(text: str, index: int) -> tuple[str, int]:
     if text[index] == "{":
         end = _find_matching_brace(text, index)
         return text[index + 1 : end], end + 1
 
     if text[index] == '"':
-        index += 1
-        value = []
-        escape = False
-        while index < len(text):
-            char = text[index]
-            if escape:
-                value.append(char)
-                escape = False
-            elif char == "\\":
-                escape = True
-            elif char == '"':
-                return "".join(value), index + 1
-            else:
-                value.append(char)
-            index += 1
-        raise BibtexArticleParseError("BibTeX quoted field has no closing quote.")
+        end = _find_closing_quote(text, index)
+        return re.sub(r"\\([\s\S])", r"\1", text[index + 1 : end]), end + 1
 
     start = index
-    while index < len(text) and text[index] not in ",\r\n":
+    while index < len(text) and text[index] not in ",#\r\n":
         index += 1
-    return text[start:index], index
+    return text[start:index].rstrip(), index
 
 
 def _flatten_bibtex_text(value: str | None) -> str:
@@ -394,7 +405,7 @@ def _split_author_chunks_best_effort(raw_value: str) -> list[str]:
             escape = True
             index += 1
             continue
-        if char == '"':
+        if char == '"' and depth == 0:
             in_quote = not in_quote
             index += 1
             continue

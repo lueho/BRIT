@@ -2,6 +2,7 @@ from django.test import TestCase
 
 from ..bibtex import (
     BibtexArticleParseError,
+    parse_bibtex_article_entries,
     parse_bibtex_article_entry,
 )
 
@@ -80,6 +81,66 @@ class ParseBibtexArticleEntryTestCase(TestCase):
                 {"first_names": "Bodo", "last_names": "Saake", "suffix": ""},
             ],
         )
+
+    def test_parses_literal_quote_inside_braced_value(self):
+        entry = r"""@article{example,
+            title={A {12"} ruler}, journal="A \"quoted\" journal", year=2020,
+            author={{The 12" Ruler Society} and Lovelace, Ada}
+        }"""
+
+        parsed = parse_bibtex_article_entry(entry)
+
+        self.assertEqual(parsed["title"], 'A 12" ruler')
+        self.assertEqual(parsed["journal"], 'A "quoted" journal')
+        self.assertEqual(
+            parsed["authors"][0]["organization_name"], 'The 12" Ruler Society'
+        )
+        self.assertEqual(parsed["authors"][1]["last_names"], "Lovelace")
+
+    def test_parses_concatenated_values(self):
+        entry = """@article{example,
+            title="Issue #" # 42
+                # {} # { of } # "{A 12" Study}",
+            journal={Scientific Memoirs}, year=20 # 20, month=jan # ""
+        }"""
+
+        parsed = parse_bibtex_article_entry(entry)
+
+        self.assertEqual(parsed["title"], 'Issue #42 of A 12" Study')
+        self.assertEqual(parsed["year"], 2020)
+        self.assertEqual(parsed["month"], "jan")
+
+    def test_parses_parenthesis_delimited_entry_alongside_brace_delimited_entry(self):
+        entries = """@article(first,
+            title={A closing ) parenthesis}, journal="A closing ) parenthesis", year=2020
+        )
+        @article{second, title={Another article}, journal={Memoirs}, year=2021}"""
+
+        parsed = parse_bibtex_article_entries(entries)
+
+        self.assertEqual(
+            [entry["citation_key"] for entry in parsed], ["first", "second"]
+        )
+        self.assertEqual(parsed[0]["title"], "A closing ) parenthesis")
+        self.assertEqual(parsed[0]["journal"], "A closing ) parenthesis")
+
+    def test_rejects_missing_concatenation_part(self):
+        for title in ('# "Notes"', '"Notes" #', '"Notes" # # "More"'):
+            with self.subTest(title=title), self.assertRaises(BibtexArticleParseError):
+                parse_bibtex_article_entry(
+                    f"@article{{example, title={title}, journal={{Memoirs}}, year=2020}}"
+                )
+
+    def test_rejects_mismatched_entry_delimiters(self):
+        for opener, closer in [("(", "}"), ("{", ")")]:
+            with (
+                self.subTest(opener=opener),
+                self.assertRaises(BibtexArticleParseError),
+            ):
+                parse_bibtex_article_entry(
+                    f"@article{opener}example, title={{Notes}}, journal={{Memoirs}}, "
+                    f"year=2020{closer}"
+                )
 
     def test_rejects_non_article_entries(self):
         with self.assertRaisesMessage(
