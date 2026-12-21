@@ -5,6 +5,8 @@
 # Python runtime image.
 FROM node:22-alpine
 
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client
+
 # Pinned, deterministic toolchain:
 #   - sass    : Dart Sass (pure JS build) compiles SCSS -> CSS
 #   - esbuild : minifies CSS and JS
