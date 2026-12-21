@@ -2060,6 +2060,55 @@ class AnalyticalMethodDetailViewSamplesTestCase(ViewWithPermissionsTestCase):
         self.assertContains(response, "Published linked sample")
         self.assertContains(response, "Private linked sample")
 
+    def test_detail_view_uses_exists_for_related_samples_and_counts(self):
+        property_only = Sample.objects.create(
+            owner=self.owner,
+            name="Property only",
+            material=self.material,
+            publication_status="published",
+        )
+        Sample.objects.create(
+            owner=self.owner,
+            name="Unlinked sample",
+            material=self.material,
+            publication_status="published",
+        )
+        MaterialPropertyValue.objects.create(
+            owner=self.owner,
+            sample=property_only,
+            property=self.property,
+            unit=self.unit,
+            analytical_method=self.method,
+            average=Decimal("1"),
+        )
+        self.client.force_login(self.owner)
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(
+                reverse("analyticalmethod-detail", kwargs={"pk": self.method.pk})
+            )
+            related_samples = list(response.context["related_samples"])
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            related_samples, [self.private_sample, property_only, self.visible_sample]
+        )
+        self.assertEqual(response.context["related_samples_total"], 3)
+        self.assertEqual(response.context["related_samples_published_total"], 2)
+        related_sql = [
+            query["sql"]
+            for query in queries
+            if 'FROM "materials_sample"' in query["sql"]
+            and '"analytical_method_id"' in query["sql"]
+        ]
+        self.assertTrue(any("COUNT(" in sql for sql in related_sql))
+        self.assertTrue(any("LIMIT" in sql for sql in related_sql))
+        for sql in related_sql:
+            self.assertEqual(sql.count("EXISTS("), 2)
+            self.assertNotIn("SELECT DISTINCT", sql)
+            self.assertNotIn('LEFT OUTER JOIN "materials_materialpropertyvalue"', sql)
+            self.assertNotIn('LEFT OUTER JOIN "materials_componentmeasurement"', sql)
+
 
 # ----------- Sample Series CRUD ---------------------------------------------------------------------------------------
 # ----------------------------------------------------------------------------------------------------------------------

@@ -1053,12 +1053,8 @@ class AnalyticalMethodDetailView(UserCreatedObjectDetailView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         related_samples = (
-            Sample.objects.filter(
-                Q(property_values__analytical_method=self.object)
-                | Q(component_measurements__analytical_method=self.object)
-            )
+            Sample.objects.with_analytical_method(self.object)
             .select_related("material", "series")
-            .distinct()
             .order_by("name", "pk")
         )
         related_samples = filter_queryset_for_user(related_samples, self.request.user)
