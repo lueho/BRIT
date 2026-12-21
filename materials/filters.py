@@ -435,10 +435,7 @@ class SampleFilter(FreeTextSearchFilterMixin, UserCreatedObjectScopedFilterSet):
         ).distinct()
 
     def filter_analytical_method(self, queryset, name, value):
-        return queryset.filter(
-            Q(property_values__analytical_method=value)
-            | Q(component_measurements__analytical_method=value)
-        ).distinct()
+        return queryset.with_analytical_method(value)
 
     def filter_sample_group(self, queryset, name, value):
         return queryset.filter(sample_groups=value).distinct()

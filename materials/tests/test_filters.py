@@ -879,6 +879,44 @@ class RelatedListFilterTestCase(TestCase):
         self.assertIn(self.sample, filtr.qs)
         self.assertNotIn(self.other_sample, filtr.qs)
 
+    def test_sample_analytical_method_filter_uses_exists_without_duplicates(self):
+        component_only = Sample.objects.create(
+            name="Component only",
+            material=self.material,
+            publication_status="published",
+        )
+        both = Sample.objects.create(
+            name="Both", material=self.material, publication_status="published"
+        )
+        unit = Unit.objects.get(name="%")
+        for sample in (component_only, both):
+            ComponentMeasurement.objects.create(
+                sample=sample,
+                group=self.group,
+                component=self.target_component,
+                unit=unit,
+                average=Decimal("1"),
+                analytical_method=self.method,
+            )
+        MaterialPropertyValue.objects.create(
+            sample=both,
+            property=self.property,
+            analytical_method=self.method,
+            average=Decimal("1"),
+        )
+
+        filtr = SampleFilter(
+            data={"analytical_method": self.method.pk},
+            queryset=Sample.objects.all(),
+        )
+
+        self.assertCountEqual(filtr.qs, [self.sample, component_only, both])
+        sql = str(filtr.qs.query)
+        self.assertEqual(sql.count("EXISTS("), 2)
+        self.assertNotIn("SELECT DISTINCT", sql)
+        self.assertNotIn('LEFT OUTER JOIN "materials_materialpropertyvalue"', sql)
+        self.assertNotIn('LEFT OUTER JOIN "materials_componentmeasurement"', sql)
+
     def test_sample_series_filter_matches_related_samples(self):
         filtr = SampleFilter(
             data={"series": self.series.pk},

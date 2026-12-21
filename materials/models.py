@@ -5,7 +5,7 @@ from django.conf import settings
 from django.contrib.gis.db.models import GeometryField
 from django.core.exceptions import ValidationError
 from django.db import connection, models, transaction
-from django.db.models import Case, F, Max, Q, When
+from django.db.models import Case, Exists, F, Max, OuterRef, Q, When
 from django.db.models.functions import Lower
 from django.db.models.signals import post_save
 from django.dispatch import receiver
@@ -906,6 +906,20 @@ class MaterialPropertyValue(
 
 
 class SampleQuerySet(UserCreatedObjectQuerySet):
+    def with_analytical_method(self, method):
+        return self.filter(
+            Exists(
+                MaterialPropertyValue.objects.filter(
+                    sample_id=OuterRef("pk"), analytical_method=method
+                )
+            )
+            | Exists(
+                ComponentMeasurement.objects.filter(
+                    sample_id=OuterRef("pk"), analytical_method=method
+                )
+            )
+        )
+
     def with_origin_geom(self):
         """
         Annotate ``origin_geom``: the site point when the sample has one,
