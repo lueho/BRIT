@@ -10,6 +10,7 @@ share the right-hand panel, using the same ``sidebar-tabs`` pattern as
 from pathlib import Path
 
 from django.contrib.auth.models import Permission, User
+from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 
@@ -35,6 +36,8 @@ class MapPageChromeTests(TestCase):
         )
 
     def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
         self.client.force_login(self.user)
 
     def _content(self):
