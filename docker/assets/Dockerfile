@@ -10,7 +10,7 @@ FROM node:22-alpine
 #   - esbuild : minifies CSS and JS
 RUN npm install --global --no-fund --no-audit \
     sass@1.100.0 \
-    esbuild@0.28.0
+    esbuild@0.28.1
 
 WORKDIR /app
 
