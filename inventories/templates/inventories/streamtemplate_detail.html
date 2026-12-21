@@ -21,7 +21,7 @@
         <dt class="col-sm-3">Dataset</dt>
         <dd class="col-sm-9">{% if object.geodataset %}{% if geodataset_visible %}{{ object.geodataset }}{% else %}<span class="text-muted">Private reference</span>{% endif %}{% else %}—{% endif %}</dd>
         <dt class="col-sm-3">Temporal profile</dt>
-        <dd class="col-sm-9">{% if object.temporal_profile %}{% if temporal_profile_visible %}{{ object.temporal_profile }}{% else %}<span class="text-muted">Private reference</span>{% endif %}{% else %}—{% endif %}</dd>
+        <dd class="col-sm-9">{% if object.temporal_profile %}{% if temporal_profile_visible %}<a href="{{ object.temporal_profile.get_absolute_url }}">{{ object.temporal_profile }}</a>{% else %}<span class="text-muted">Private reference</span>{% endif %}{% else %}—{% endif %}</dd>
         <dt class="col-sm-3">Composition group</dt>
         <dd class="col-sm-9">{{ object.composition_group|default:"—" }}</dd>
         {% if object.description %}
