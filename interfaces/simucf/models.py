@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 from django.core.exceptions import ImproperlyConfigured
-from django.db.models import Manager
+from django.db.models import F, Manager
 
 from materials.composition_normalization import get_sample_normalized_compositions
 from materials.models import (
@@ -34,7 +34,10 @@ class InputMaterialManager(Manager):
         return (
             super()
             .get_queryset()
-            .filter(component_measurements__in=compatible_measurements)
+            .filter(
+                component_measurements__in=compatible_measurements,
+                component_measurements__group=F("compositions__group"),
+            )
             .distinct()
         )
 

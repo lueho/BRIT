@@ -93,6 +93,31 @@ class SimuCFModelFormViewTestCase(ViewWithPermissionsTestCase):
             'attachment; filename="simucf-input.txt"',
         )
 
+    def test_input_material_without_biochemical_settings_is_hidden_and_rejected(self):
+        self.input_material.compositions.get(
+            group__name="Biochemical Composition"
+        ).delete()
+        Composition.objects.create(
+            sample=self.input_material,
+            group=MaterialComponentGroup.objects.create(name="Other Composition"),
+        )
+        url = reverse("simucf-form")
+
+        post_response = self.client.post(
+            url,
+            data={
+                "input_material": self.sample_pk,
+                "amount": 100,
+                "length_of_treatment": 30,
+            },
+        )
+
+        self.assertEqual(post_response.status_code, 200)
+        error = post_response.context["form"].errors.as_data()["input_material"][0]
+        self.assertEqual(error.code, "invalid_choice")
+        self.assertNotIn("Content-Disposition", post_response)
+        self.assertNotContains(self.client.get(url), self.input_material.name)
+
     def test_private_input_material_is_hidden_and_rejected_for_anonymous_user(self):
         url = reverse("simucf-form")
         get_response = self.client.get(url)
