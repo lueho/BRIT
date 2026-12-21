@@ -36,9 +36,10 @@ from rest_framework.views import APIView
 
 from layer_manager.models import Layer, LayerAggregatedValue
 from maps.models import Catchment, GeoDataset, Region
+from maps.runtime_adapters import get_dataset_runtime_adapter
 from maps.serializers import BaseResultMapSerializer
 from maps.views import GeoDataSetAutocompleteView, MapMixin
-from materials.models import Material, SampleSeries
+from materials.models import Material, MaterialComponentGroup, SampleSeries
 from utils.exceptions import UnitMismatchError
 from utils.file_export.views import _store_task_id
 from utils.object_management.permissions import filter_queryset_for_user
@@ -63,6 +64,7 @@ from .evaluator import (
     FILTER_OPERATORS,
     LEGACY_FUNCTION_BASE_KINDS,
     BaseKind,
+    FactorOrigin,
     available_base_kinds,
     chain_base_unit,
     validate_amount_unit,
@@ -76,10 +78,12 @@ from .forms import (
     SeasonalDistributionModelForm,
 )
 from .models import (
+    FactorLookupTable,
     FeedstockNotImplemented,
     InventoryAlgorithm,
     InventoryAlgorithmParameter,
     InventoryAlgorithmParameterValue,
+    InventoryFactor,
     InventoryStream,
     RunningTask,
     Scenario,
@@ -87,6 +91,8 @@ from .models import (
     ScenarioStatus,
     StreamFactor,
     StreamFilter,
+    StreamTemplate,
+    TemporalProfile,
 )
 from .tasks import start_inventory_run
 
@@ -136,6 +142,18 @@ class InventoriesExplorerView(BreadcrumbContextMixin, TemplateView):
             publication_status="published"
         ).count()
         context["algorithm_count"] = InventoryAlgorithm.objects.count()
+        context["factor_count"] = InventoryFactor.objects.filter(
+            publication_status="published"
+        ).count()
+        context["lookup_table_count"] = FactorLookupTable.objects.filter(
+            publication_status="published"
+        ).count()
+        context["temporal_profile_count"] = TemporalProfile.objects.filter(
+            publication_status="published"
+        ).count()
+        context["template_count"] = StreamTemplate.objects.filter(
+            publication_status="published"
+        ).count()
         return context
 
 
@@ -274,9 +292,46 @@ class ScenarioDetailView(ScenarioMapMixin, UserCreatedObjectDetailView):
         context = self.get_context_data(object=self.object)
         context["config"] = self.config
         context["inventories"] = inventories_for_template(self.config)
-        context["streams"] = self.object.streams.select_related(
-            "material", "geodataset"
-        ).prefetch_related("factors", "filters")
+        streams = list(
+            self.object.streams.select_related(
+                "material",
+                "geodataset",
+                "temporal_profile",
+                "composition_group",
+                "template",
+            ).prefetch_related(
+                "factors__library_factor",
+                "factors__lookup_table",
+                "factors__material_property_value",
+                "factors__component_measurement",
+                "filters",
+            )
+        )
+        for stream in streams:
+            stream.geodataset_visible = (
+                stream.geodataset is not None
+                and decide(request.user, "read", stream.geodataset).allowed
+            )
+            stream.temporal_profile_visible = (
+                stream.temporal_profile is not None
+                and decide(request.user, "read", stream.temporal_profile).allowed
+            )
+            for factor in stream.factors.all():
+                ref = (
+                    factor.library_factor
+                    or factor.lookup_table
+                    or factor.material_property_value
+                    or factor.component_measurement
+                )
+                factor.reference_visible = (
+                    ref is None or decide(request.user, "read", ref).allowed
+                )
+        context["streams"] = streams
+        context["stream_count"] = len(streams)
+        context["available_templates"] = filter_queryset_for_user(
+            StreamTemplate.objects.select_related("material", "geodataset"),
+            request.user,
+        ).order_by("name")
         context["allow_edit"] = self.allow_edit
         context.update(scenario_presentation_context(self.object, request.user))
         return self.render_to_response(context)
@@ -326,57 +381,178 @@ CUSTOM_PARAMETER_VALUE = "custom"
 KWARG_NAME_PATTERN = re.compile(r"^[A-Za-z_]\w{0,27}$")
 
 
-def _parse_kwarg_rows(request):
-    """Parse the free-form factor rows of the generic add-inventory form.
+def _parse_kwarg_rows(request, geodataset=None):
+    """Parse the factor rows of the stream add-inventory form.
 
-    Expects aligned ``kwarg_name``/``kwarg_value`` lists; optional
-    ``kwarg_unit``/``kwarg_standard_deviation`` lists are padded. Returns
-    ``[{"name", "value", "unit", "standard_deviation"}]`` dicts. A row filled
-    from a preset posts the preset's numbers like any other row.
+    Supports ``manual`` (default when ``kwarg_origin`` is omitted),
+    ``library``, ``lookup_table``, and ``feature_column`` origins.
     """
+    from .algorithms import InventoryAlgorithms
+
     names = request.POST.getlist("kwarg_name")
+    origins = request.POST.getlist("kwarg_origin")
     raw_values = request.POST.getlist("kwarg_value")
-    if len(names) != len(raw_values):
+    if not origins and len(names) != len(raw_values):
         raise InvalidParameterValue("Incomplete factor row.")
-    # Optional lists may be shorter — pad them.
+    count = max(len(names), len(origins))
+    if not origins:
+        origins = [FactorOrigin.MANUAL] * count
+    else:
+        origins += [FactorOrigin.MANUAL] * (count - len(origins))
+    names += [""] * (count - len(names))
+    raw_values += [""] * (count - len(raw_values))
     units = request.POST.getlist("kwarg_unit")
     raw_stds = request.POST.getlist("kwarg_standard_deviation")
-    units += [""] * (len(names) - len(units))
-    raw_stds += [""] * (len(names) - len(raw_stds))
+    lib_ids = request.POST.getlist("kwarg_library_factor")
+    lookup_ids = request.POST.getlist("kwarg_lookup_table")
+    feature_cols = request.POST.getlist("kwarg_feature_column")
+    units += [""] * (count - len(units))
+    raw_stds += [""] * (count - len(raw_stds))
+    lib_ids += [""] * (count - len(lib_ids))
+    lookup_ids += [""] * (count - len(lookup_ids))
+    feature_cols += [""] * (count - len(feature_cols))
+
+    numeric_cols = (
+        set(InventoryAlgorithms.numeric_columns(geodataset))
+        if geodataset is not None
+        else set()
+    )
+    visible_libs = filter_queryset_for_user(InventoryFactor.objects.all(), request.user)
+    visible_lookups = filter_queryset_for_user(
+        FactorLookupTable.objects.all(), request.user
+    )
+
     specs = []
-    for name, raw_value, unit, raw_std in zip(
-        names, raw_values, units, raw_stds, strict=False
+    for (
+        origin,
+        name,
+        raw_value,
+        unit,
+        raw_std,
+        lib_id,
+        lookup_id,
+        feature_col,
+    ) in zip(
+        origins,
+        names,
+        raw_values,
+        units,
+        raw_stds,
+        lib_ids,
+        lookup_ids,
+        feature_cols,
+        strict=False,
     ):
+        origin = (origin or FactorOrigin.MANUAL).strip()
         name = name.strip()
-        if not KWARG_NAME_PATTERN.match(name):
-            raise InvalidParameterValue(
-                f"Invalid parameter name '{name}'. Use letters, digits and "
-                "underscores only, starting with a letter (max 28 characters)."
-            )
-        try:
-            value = float(raw_value)
-        except (TypeError, ValueError):
-            raise InvalidParameterValue(
-                f"A numeric value is required for parameter '{name}'."
-            ) from None
-        try:
-            std = float(raw_std) if raw_std not in (None, "") else None
-        except ValueError:
-            raise InvalidParameterValue(
-                f"The standard deviation for parameter '{name}' must be numeric."
-            ) from None
+        unit = unit.strip()
         if len(unit) > 40:
             raise InvalidParameterValue(
                 f"The unit for parameter '{name}' is too long (max 40 characters)."
             )
-        specs.append(
-            {
-                "name": name,
-                "value": value,
-                "unit": unit.strip(),
-                "standard_deviation": std,
-            }
-        )
+
+        if origin == FactorOrigin.LIBRARY:
+            lib = _get_posted_object_or_404(
+                InventoryFactor, lib_id, queryset=visible_libs
+            )
+            symbol = name or lib.symbol
+            if not KWARG_NAME_PATTERN.match(symbol):
+                raise InvalidParameterValue(
+                    f"Invalid parameter name '{symbol}'. Use letters, digits and "
+                    "underscores only, starting with a letter (max 28 characters)."
+                )
+            specs.append(
+                {
+                    "origin": FactorOrigin.LIBRARY,
+                    "name": symbol,
+                    "library_factor": lib,
+                    "value": None,
+                    "standard_deviation": None,
+                    "unit": lib.unit,
+                }
+            )
+        elif origin == FactorOrigin.LOOKUP_TABLE:
+            if geodataset is None:
+                raise InvalidParameterValue(
+                    "Lookup table factors require a geodataset."
+                )
+            table = _get_posted_object_or_404(
+                FactorLookupTable, lookup_id, queryset=visible_lookups
+            )
+            if not KWARG_NAME_PATTERN.match(name):
+                raise InvalidParameterValue(
+                    f"Invalid parameter name '{name}'. Use letters, digits and "
+                    "underscores only, starting with a letter (max 28 characters)."
+                )
+            try:
+                InventoryAlgorithms._validate_columns(
+                    get_dataset_runtime_adapter(geodataset), table.key_columns
+                )
+            except ImproperlyConfigured as exc:
+                raise InvalidParameterValue(
+                    f"Lookup table '{table.name}' is incompatible with this dataset: {exc}"
+                ) from None
+            specs.append(
+                {
+                    "origin": FactorOrigin.LOOKUP_TABLE,
+                    "name": name,
+                    "lookup_table": table,
+                    "value": None,
+                    "standard_deviation": None,
+                    "unit": table.unit,
+                }
+            )
+        elif origin == FactorOrigin.FEATURE_COLUMN:
+            feature_col = feature_col.strip()
+            if not feature_col or (numeric_cols and feature_col not in numeric_cols):
+                raise InvalidParameterValue(
+                    f"Choose a numeric column of this dataset for parameter '{name}'."
+                )
+            symbol = name or feature_col
+            if not KWARG_NAME_PATTERN.match(symbol):
+                raise InvalidParameterValue(
+                    f"Invalid parameter name '{symbol}'. Use letters, digits and "
+                    "underscores only, starting with a letter (max 28 characters)."
+                )
+            specs.append(
+                {
+                    "origin": FactorOrigin.FEATURE_COLUMN,
+                    "name": symbol,
+                    "feature_column": feature_col,
+                    "value": None,
+                    "standard_deviation": None,
+                    "unit": unit,
+                }
+            )
+        elif origin == FactorOrigin.MANUAL:
+            if not KWARG_NAME_PATTERN.match(name):
+                raise InvalidParameterValue(
+                    f"Invalid parameter name '{name}'. Use letters, digits and "
+                    "underscores only, starting with a letter (max 28 characters)."
+                )
+            try:
+                value = float(raw_value)
+            except (TypeError, ValueError):
+                raise InvalidParameterValue(
+                    f"A numeric value is required for parameter '{name}'."
+                ) from None
+            try:
+                std = float(raw_std) if raw_std not in (None, "") else None
+            except ValueError:
+                raise InvalidParameterValue(
+                    f"The standard deviation for parameter '{name}' must be numeric."
+                ) from None
+            specs.append(
+                {
+                    "origin": FactorOrigin.MANUAL,
+                    "name": name,
+                    "value": value,
+                    "unit": unit,
+                    "standard_deviation": std,
+                }
+            )
+        else:
+            raise InvalidParameterValue(f"Unsupported factor origin '{origin}'.")
     return specs
 
 
@@ -608,7 +784,31 @@ class ScenarioAddInventoryAlgorithmView(
         feedstock = _get_posted_object_or_404(Material, request.POST.get("feedstock"))
         try:
             sample_series = _posted_sample_series(request, feedstock)
-            factor_specs = _parse_kwarg_rows(request)
+            temporal_profile_id = request.POST.get("temporal_profile")
+            temporal_profile = (
+                _get_posted_object_or_404(
+                    TemporalProfile,
+                    temporal_profile_id,
+                    queryset=filter_queryset_for_user(
+                        TemporalProfile.objects.all(), request.user
+                    ),
+                )
+                if temporal_profile_id
+                else None
+            )
+            composition_group_id = request.POST.get("composition_group")
+            composition_group = (
+                _get_posted_object_or_404(
+                    MaterialComponentGroup,
+                    composition_group_id,
+                    queryset=filter_queryset_for_user(
+                        MaterialComponentGroup.objects.all(), request.user
+                    ),
+                )
+                if composition_group_id
+                else None
+            )
+            factor_specs = _parse_kwarg_rows(request, geodataset=geodataset)
             stream_fields = _parse_stream_base(request, base_kind, geodataset)
             filter_spec = _parse_stream_filter(request, geodataset)
         except InvalidParameterValue as exc:
@@ -629,6 +829,8 @@ class ScenarioAddInventoryAlgorithmView(
                 scenario=locked_scenario,
                 material=feedstock,
                 sample_series=sample_series,
+                temporal_profile=temporal_profile,
+                composition_group=composition_group,
                 base_kind=base_kind,
                 geodataset=geodataset,
                 **stream_fields,
@@ -637,10 +839,16 @@ class ScenarioAddInventoryAlgorithmView(
                 StreamFactor.objects.create(
                     stream=stream,
                     symbol=spec["name"],
+                    origin=spec.get("origin", FactorOrigin.MANUAL),
+                    library_factor=spec.get("library_factor"),
+                    lookup_table=spec.get("lookup_table"),
+                    feature_column=spec.get("feature_column", ""),
                     value=spec["value"],
                     standard_deviation=spec["standard_deviation"],
                     unit=spec["unit"],
-                    source="User assumption",
+                    source="User assumption"
+                    if spec.get("origin", FactorOrigin.MANUAL) == FactorOrigin.MANUAL
+                    else "",
                     order=order,
                 )
             if filter_spec:
@@ -945,6 +1153,31 @@ class GeoDatasetFunctionsAPIView(LoginRequiredMixin, APIView):
             numeric_columns = InventoryAlgorithms.numeric_columns(geodataset)
         except Exception:
             numeric_columns = []
+        library_factors_qs = filter_queryset_for_user(
+            InventoryFactor.objects.all(), request.user
+        ).order_by("name")
+        lookup_tables_qs = filter_queryset_for_user(
+            FactorLookupTable.objects.all(), request.user
+        ).order_by("name")
+        temporal_profiles_qs = filter_queryset_for_user(
+            TemporalProfile.objects.all(), request.user
+        ).order_by("name")
+        composition_groups_qs = filter_queryset_for_user(
+            MaterialComponentGroup.objects.all(), request.user
+        ).order_by("name")
+        stream_templates_qs = filter_queryset_for_user(
+            StreamTemplate.objects.all(), request.user
+        ).order_by("name")
+        if feedstock_id:
+            library_factors_qs = library_factors_qs.filter(
+                Q(material_id=feedstock_id) | Q(material__isnull=True)
+            )
+            lookup_tables_qs = lookup_tables_qs.filter(
+                Q(material_id=feedstock_id) | Q(material__isnull=True)
+            )
+            temporal_profiles_qs = temporal_profiles_qs.filter(
+                Q(material_id=feedstock_id) | Q(material__isnull=True)
+            )
         return Response(
             {
                 "geometry_family": InventoryAlgorithms.geometry_family(geodataset),
@@ -958,6 +1191,36 @@ class GeoDatasetFunctionsAPIView(LoginRequiredMixin, APIView):
                 "filter_operators": [
                     {"value": value, "label": label}
                     for value, label in FILTER_OPERATORS.items()
+                ],
+                "library_factors": [
+                    {
+                        "id": f.pk,
+                        "name": f.name,
+                        "symbol": f.symbol,
+                        "value": f.value,
+                        "standard_deviation": f.standard_deviation,
+                        "unit": f.unit,
+                    }
+                    for f in library_factors_qs[:100]
+                ],
+                "lookup_tables": [
+                    {
+                        "id": t.pk,
+                        "name": t.name,
+                        "key_columns": t.key_columns,
+                        "unit": t.unit,
+                    }
+                    for t in lookup_tables_qs[:100]
+                ],
+                "temporal_profiles": [
+                    {"id": p.pk, "name": p.name} for p in temporal_profiles_qs[:100]
+                ],
+                "composition_groups": [
+                    {"id": g.pk, "name": g.name} for g in composition_groups_qs[:100]
+                ],
+                "stream_templates": [
+                    {"id": tmpl.pk, "name": tmpl.name, "base_kind": tmpl.base_kind}
+                    for tmpl in stream_templates_qs[:100]
                 ],
             }
         )

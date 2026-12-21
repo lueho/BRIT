@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% load moderation_tags %}
+{% block title %}BRIT | Factor | {{ object.name }}{% endblock title %}
+{% block content %}
+  {% object_policy object as policy %}
+  <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <div>
+      <h2 class="mb-1">{{ object.name }}</h2>
+      <span class="text-muted">Symbol: <code>{{ object.symbol }}</code></span>
+    </div>
+    <div class="d-flex gap-2">
+      {% if policy.can_edit %}
+        <a href="{% url 'inventoryfactor-update' object.pk %}" class="btn btn-outline-primary btn-sm">Edit</a>
+      {% endif %}
+      <a href="{% url 'inventoryfactor-list' %}" class="btn btn-outline-secondary btn-sm">Back to list</a>
+    </div>
+  </div>
+  <div class="card shadow-sm">
+    <div class="card-body">
+      <dl class="row mb-0">
+        <dt class="col-sm-3">Value</dt>
+        <dd class="col-sm-9">{{ object.value|floatformat:"-3g" }}{% if object.standard_deviation is not None %} ± {{ object.standard_deviation|floatformat:"-3g" }}{% endif %}</dd>
+        <dt class="col-sm-3">Unit</dt>
+        <dd class="col-sm-9">{{ object.unit|default:"—" }}</dd>
+        <dt class="col-sm-3">Material</dt>
+        <dd class="col-sm-9">{{ object.material|default:"—" }}</dd>
+        <dt class="col-sm-3">Region</dt>
+        <dd class="col-sm-9">{{ object.region|default:"—" }}</dd>
+        <dt class="col-sm-3">Source</dt>
+        <dd class="col-sm-9">{{ object.source|default:object.source_note|default:"—" }}</dd>
+        {% if object.description %}
+          <dt class="col-sm-3">Description</dt>
+          <dd class="col-sm-9">{{ object.description }}</dd>
+        {% endif %}
+      </dl>
+    </div>
+  </div>
+{% endblock content %}

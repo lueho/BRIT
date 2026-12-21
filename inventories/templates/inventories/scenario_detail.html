@@ -69,7 +69,21 @@
         <div class="sri-section-header">
           <h2 class="sdv2-section-title" id="sri-inventories-title">Inventories</h2>
           {% if policy.can_edit %}
-            <a class="sdv2-btn" href="{% url 'scenario-add-configuration' object.pk %}"><i class="fas fa-plus" aria-hidden="true"></i> Add inventory</a>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+              {% if available_templates %}
+                <form method="post" action="{% url 'scenario-instantiate-template' object.pk %}" class="d-flex align-items-center gap-1 m-0">
+                  {% csrf_token %}
+                  <select name="template" class="form-select form-select-sm" aria-label="Stream template" required>
+                    <option value="">Add from template…</option>
+                    {% for tmpl in available_templates %}
+                      <option value="{{ tmpl.pk }}">{{ tmpl.name }}</option>
+                    {% endfor %}
+                  </select>
+                  <button type="submit" class="sdv2-btn sdv2-btn-sm">Apply</button>
+                </form>
+              {% endif %}
+              <a class="sdv2-btn" href="{% url 'scenario-add-configuration' object.pk %}"><i class="fas fa-plus" aria-hidden="true"></i> Add inventory</a>
+            </div>
           {% endif %}
         </div>
         {% for stream in streams %}
@@ -84,8 +98,26 @@
                 </h3>
                 {% if stream.geodataset %}
                   <div class="sri-inventory-dataset">
-                    Dataset: {{ stream.geodataset }}{% if stream.base_column %}, column <code>{{ stream.base_column }}</code>{% if stream.base_unit %} [{{ stream.base_unit }}]{% endif %}{% endif %}
+                    Dataset:
+                    {% if stream.geodataset_visible %}
+                      {{ stream.geodataset }}{% if stream.base_column %}, column <code>{{ stream.base_column }}</code>{% if stream.base_unit %} [{{ stream.base_unit }}]{% endif %}{% endif %}
+                    {% else %}
+                      <span class="text-muted">Private reference</span>
+                    {% endif %}
                   </div>
+                {% endif %}
+                {% if stream.temporal_profile %}
+                  <div class="sri-inventory-dataset">
+                    Temporal profile:
+                    {% if stream.temporal_profile_visible %}
+                      <a href="{{ stream.temporal_profile.get_absolute_url }}">{{ stream.temporal_profile.name }}</a>
+                    {% else %}
+                      <span class="text-muted">Private reference</span>
+                    {% endif %}
+                  </div>
+                {% endif %}
+                {% if stream.composition_group %}
+                  <div class="sri-inventory-dataset">Composition group: {{ stream.composition_group.name }}</div>
                 {% endif %}
                 {% for filter in stream.filters.all %}
                   <div class="sri-inventory-dataset">Only features where <code>{{ filter.column }}</code> {{ filter.get_operator_display }} “{{ filter.value }}”</div>
@@ -93,6 +125,10 @@
               </div>
               {% if policy.can_edit %}
                 <div class="sri-inventory-actions">
+                  <form method="post" action="{% url 'scenario-save-stream-template' object.pk stream.pk %}" class="m-0">
+                    {% csrf_token %}
+                    <button type="submit" class="sdv2-btn sdv2-btn-sm"><i class="fas fa-clone" aria-hidden="true"></i> Save as template</button>
+                  </form>
                   <form method="post" action="{% url 'scenario-remove-stream' object.pk stream.pk %}" class="m-0">
                     {% csrf_token %}
                     <button type="submit" class="sdv2-btn sdv2-btn-sm sdv2-btn-ghost"><i class="fas fa-trash" aria-hidden="true"></i> Remove</button>
@@ -125,10 +161,44 @@
                     {% for factor in stream.factors.all %}
                       <tr>
                         <th scope="row">{{ factor.symbol }}</th>
-                        <td class="sdv2-num">{{ factor.value|floatformat:"-3g" }}</td>
-                        <td class="sdv2-num">{% if factor.standard_deviation is None %}—{% else %}{{ factor.standard_deviation|floatformat:"-3g" }}{% endif %}</td>
-                        <td>{{ factor.unit }}</td>
-                        <td>{{ factor.source|default:"—" }}</td>
+                        <td class="sdv2-num">
+                          {% if not factor.reference_visible %}
+                            <span class="text-muted">Private reference</span>
+                          {% elif factor.library_factor %}
+                            {{ factor.library_factor.value|floatformat:"-3g" }}
+                          {% elif factor.lookup_table %}
+                            Lookup: <a href="{{ factor.lookup_table.get_absolute_url }}">{{ factor.lookup_table.name }}</a>
+                          {% elif factor.feature_column %}
+                            Column <code>{{ factor.feature_column }}</code>
+                          {% elif factor.material_property_value %}
+                            {{ factor.material_property_value.average|floatformat:"-3g" }}
+                          {% elif factor.component_measurement %}
+                            {{ factor.component_measurement.average|floatformat:"-3g" }}
+                          {% elif factor.value is not None %}
+                            {{ factor.value|floatformat:"-3g" }}
+                          {% else %}—{% endif %}
+                        </td>
+                        <td class="sdv2-num">
+                          {% if not factor.reference_visible %}
+                            —
+                          {% elif factor.library_factor and factor.library_factor.standard_deviation is not None %}
+                            {{ factor.library_factor.standard_deviation|floatformat:"-3g" }}
+                          {% elif factor.standard_deviation is not None %}
+                            {{ factor.standard_deviation|floatformat:"-3g" }}
+                          {% else %}—{% endif %}
+                        </td>
+                        <td>{{ factor.unit|default:"—" }}</td>
+                        <td>
+                          {% if not factor.reference_visible %}
+                            <span class="text-muted">Private reference</span>
+                          {% elif factor.library_factor %}
+                            <a href="{{ factor.library_factor.get_absolute_url }}">{{ factor.library_factor.name }}</a>
+                          {% elif factor.lookup_table %}
+                            {{ factor.lookup_table.name }}
+                          {% else %}
+                            {{ factor.source|default:factor.get_origin_display }}
+                          {% endif %}
+                        </td>
                       </tr>
                     {% endfor %}
                   </tbody>
@@ -143,7 +213,7 @@
           <article class="sdv2-section-panel sri-inventory">
             <header class="sri-inventory-header">
               <div>
-                <div class="sri-inventory-kicker">Inventory {{ forloop.counter|add:streams.count }}</div>
+                <div class="sri-inventory-kicker">Inventory {{ forloop.counter|add:stream_count }}</div>
                 <h3 class="sri-inventory-title">
                   {{ inventory.feedstock.name }}
                   <i class="fas fa-arrow-right" aria-hidden="true"></i>
