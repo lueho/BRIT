@@ -30,7 +30,7 @@
         <i class="fas fa-list-ul"></i> <span class="d-none d-md-inline">Table</span>
       </a>
       <a class="btn btn-sm btn-outline-secondary"
-         href="{{ dataset.get_map_url }}?id={{ feature.pk }}&load_features=true"
+         href="{{ dataset.get_map_url }}?{{ map_config.featuresIdParam|default:'id' }}={{ feature.pk|urlencode }}&amp;load_features=true"
          title="Map">
         <i class="fas fa-map"></i> <span class="d-none d-md-inline">Map</span>
       </a>
@@ -72,7 +72,7 @@
     <i class="fas fa-table"></i> Back to dataset table
   </a>
   <a class="btn btn-outline-secondary w-100 mb-2"
-     href="{{ dataset.get_map_url }}?id={{ feature.pk }}&load_features=true">
+     href="{{ dataset.get_map_url }}?{{ map_config.featuresIdParam|default:'id' }}={{ feature.pk|urlencode }}&amp;load_features=true">
     <i class="fas fa-map"></i> Open feature on map
   </a>
   <a class="btn btn-outline-secondary w-100 mb-2"

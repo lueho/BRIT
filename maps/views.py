@@ -27,6 +27,7 @@ from maps.mixins import (
     has_bounded_geojson_query_param,
 )
 from maps.runtime_adapters import (
+    FEATURE_ID_PARAM,
     MAX_LOCAL_RELATION_FILTER_SEARCH_LENGTH,
     LocalRelationTableRows,
     get_dataset_runtime_adapter,
@@ -685,6 +686,7 @@ class GeoDataSetRuntimePermissionMixin:
         map_config = super().post_process_map_config(map_config)
         adapter = self.get_runtime_adapter()
         if map_config and getattr(adapter, "uses_local_relation", False):
+            map_config["featuresIdParam"] = FEATURE_ID_PARAM
             visible_policies = self.get_visible_column_policies()
             popup_policies = [
                 policy for policy in visible_policies if policy.is_popup
@@ -824,7 +826,7 @@ class GeoDataSetRuntimeMapView(
                 adapter.get_record_count()
             )
             if requires_filter:
-                allowed = {"id", *adapter.get_filter_query_param_names()}
+                allowed = adapter.get_filter_query_param_names()
                 config = context["map_config"]
                 config["requiredFeatureFilters"] = sorted(allowed)
                 if not has_bounded_geojson_query_param(
@@ -879,10 +881,7 @@ class GeoDataSetRuntimeTableView(
             filter_specs=adapter.get_filter_specs() if is_local_relation else None,
             options_url=self.get_filter_options_url,
             feature_id_fallback=is_local_relation
-            and (
-                self.object_list.feature_id is not None
-                or exceeds_unbounded_geojson_limit(context["paginator"].count)
-            ),
+            and exceeds_unbounded_geojson_limit(context["paginator"].count),
         )
         context_update = {
             "dataset": dataset,
@@ -1034,7 +1033,7 @@ class GeoDataSetRuntimeFeatureGeoJSONView(
         rejection_response = get_unbounded_geojson_rejection_response(
             request,
             count,
-            bounded_query_params={"id", *adapter.get_filter_query_param_names()},
+            bounded_query_params=adapter.get_filter_query_param_names(),
         )
         if rejection_response is not None:
             return rejection_response

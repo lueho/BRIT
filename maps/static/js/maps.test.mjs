@@ -88,14 +88,33 @@ function setup({
     sandbox.getQueryParameters = () => new URLSearchParams();
     sandbox.fetchRegionGeometry = () => Promise.resolve();
     sandbox.fetchCatchmentGeometry = () => Promise.resolve();
+    const fetchFeatureGeometries = sandbox.fetchFeatureGeometries;
     sandbox.fetchFeatureGeometries = () => Promise.resolve();
     sandbox.fetchFeaturesLayerSummary = () => Promise.resolve();
     sandbox.removeExistingLayer = () => {};
     sandbox.refreshMap = () => {};
     sandbox.hideLoadingIndicator = () => {};
     sandbox.showLoadingIndicator = () => {};
-    return { sandbox, calls, mapConfig, window };
+    return { sandbox, calls, mapConfig, window, fetchFeatureGeometries };
 }
+
+test("a feature detail uses the lookup parameter configured for its layer", async () => {
+    const { sandbox, mapConfig, fetchFeatureGeometries } = setup();
+    mapConfig.featuresLayerGeometriesUrl = "/geometries/";
+    mapConfig.featuresId = 42;
+    let request;
+    sandbox.fetchWithVersionValidation = async url => {
+        request = new URL(url);
+        return { data: {} };
+    };
+    sandbox.renderFeatures = () => {};
+    await fetchFeatureGeometries();
+    assert.equal(request.search, "?id=42");
+
+    mapConfig.featuresIdParam = "feature-id";
+    await fetchFeatureGeometries();
+    assert.equal(request.search, "?feature-id=42");
+});
 
 test("the Table link follows live feature lookups and multi-value filters", () => {
     const parsedParams = new URLSearchParams("id=42");

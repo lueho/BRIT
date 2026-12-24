@@ -264,7 +264,10 @@ credits needed when member records are private.
 Large local maps require a filter before loading features. For a tree
 collection, for example, append `?source_key=elmshorn` to the map or
 GeoJSON URL. A large map with no filterable columns offers a feature ID
-lookup using the number from the feature detail URL, such as `?id=42`.
+lookup using the number from the feature detail URL, such as `?feature-id=42`.
+Existing `?id=42` links also select the feature unless the dataset has a
+filterable `id` column. In that case `id` filters the column and accepts
+multiple values like any other column filter.
 The table paginates the entire matching relation.
 
 ### Current limits

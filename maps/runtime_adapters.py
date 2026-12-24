@@ -25,6 +25,8 @@ LEGACY_DATASET_RUNTIME_COMPATIBILITY = {
 }
 
 IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# The hyphen keeps this lookup distinct from every valid column name.
+FEATURE_ID_PARAM = "feature-id"
 MAX_LOCAL_RELATION_ROWS = 1000
 MAX_LOCAL_RELATION_FILTER_OPTIONS = 100
 MAX_LOCAL_RELATION_FILTER_SEARCH_RESULTS = 50
@@ -94,6 +96,18 @@ def _get_query_param_values(query_params, name):
     else:
         values = [query_params.get(name)]
     return [value for value in values if value is not None and value.strip() != ""]
+
+
+def feature_id_parameter(query_params, filterable_columns):
+    """Accept old ?id= links only where id is not a configured column filter."""
+    if (
+        query_params
+        and "id" in query_params
+        and "id" not in filterable_columns
+        and not _get_query_param_values(query_params, FEATURE_ID_PARAM)
+    ):
+        return "id"
+    return FEATURE_ID_PARAM
 
 
 @dataclass(frozen=True)
@@ -276,20 +290,23 @@ class LocalRelationDatasetRuntimeAdapter:
 
     def get_filter_query_param_names(self):
         value_types = self._get_filter_value_types()
-        names = set(value_types)
+        names = {FEATURE_ID_PARAM, "id", *value_types}
         for column_name in value_types:
             names.update(self._get_range_param_names(column_name, value_types))
         return names
 
     def get_feature_id_from_query(self, query_params):
-        values = _get_query_param_values(query_params, "id")
+        if FEATURE_ID_PARAM not in query_params and "id" not in query_params:
+            return None
+        name = feature_id_parameter(query_params, self.get_filterable_column_names())
+        values = _get_query_param_values(query_params, name)
         if not values:
             return None
         primary_key = self.runtime_configuration.primary_key_column
         for column in self._get_existing_columns():
             if column["column_name"] == primary_key:
                 value_type = get_filter_value_type(column["data_type"])
-                return parse_filter_value("id", value_type, values[-1])
+                return parse_filter_value(name, value_type, values[-1])
         raise ImproperlyConfigured(f"Missing primary key column: {primary_key}.")
 
     def search_filter_values(self, column_name, query):
@@ -517,11 +534,13 @@ class LocalRelationDatasetRuntimeAdapter:
             return cursor.fetchone()[0]
 
     def _build_record_where_clause(self, query_params=None, pk=None):
+        conditions, params = self._build_filter_where_clause(query_params=query_params)
         if pk is not None:
-            return [
+            conditions.append(
                 f"{connection.ops.quote_name(self.runtime_configuration.primary_key_column)} = %s"
-            ], [pk]
-        return self._build_filter_where_clause(query_params=query_params)
+            )
+            params.append(pk)
+        return conditions, params
 
     def _get_filter_value_types(self):
         filterable_columns = self.get_filterable_column_names()
