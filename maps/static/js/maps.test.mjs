@@ -195,6 +195,23 @@ test("deferred features flag the unfiltered-load guard", () => {
     assert.equal(calls.showMapOverlay, 1);
 });
 
+test("large local relations require an allowed filter even after earlier filters", () => {
+    const parsedParams = new URLSearchParams({ hidden: "x", nuts_id: " " });
+    const { sandbox, calls, mapConfig } = setup({ parsedParams });
+    mapConfig.requiredFeatureFilters = ["id", "nuts_id"];
+    sandbox.clickedFilterButton();
+    assert.equal(calls.confirm, 0);
+    assert.equal(calls.loadLayers.length, 0);
+    assert.equal(calls.showMapOverlay, 1);
+    parsedParams.set("nuts_id", "DE-A");
+    sandbox.clickedFilterButton();
+    assert.equal(calls.loadLayers.length, 1);
+    parsedParams.delete("nuts_id");
+    sandbox.clickedFilterButton();
+    assert.equal(calls.loadLayers.length, 1);
+    assert.equal(calls.showMapOverlay, 2);
+});
+
 test("unfiltered click on a guarded map asks for confirmation and aborts when declined", () => {
     const { sandbox, calls, mapConfig } = setup({ confirmResult: false });
     mapConfig.guardUnfilteredLoad = true;

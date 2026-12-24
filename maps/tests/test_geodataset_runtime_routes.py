@@ -548,7 +548,7 @@ class GeoDataSetLocalRelationRuntimeRouteTestCase(TestCase):
         self.assertNotIn("Local feature A", table_values)
         self.assertNotIn("Local feature B", table_values)
 
-    def test_local_relation_table_route_keeps_display_cap(self):
+    def test_local_relation_table_pages_past_the_preview_cap(self):
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
@@ -574,6 +574,15 @@ class GeoDataSetLocalRelationRuntimeRouteTestCase(TestCase):
         self.assertEqual(response.context["displayed_result_count"], 50)
         self.assertEqual(len(adapter.get_records()), 1000)
         self.assertContains(response, "Showing 50 of 1002 matching features")
+        last = self.client.get(
+            reverse("geodataset-table", kwargs={"pk": self.dataset.pk}),
+            {"page": "last"},
+        )
+        self.assertEqual(last.context["page_obj"].number, 21)
+        self.assertEqual(
+            [row["object"].pk for row in last.context["table_rows"]], [1001, 1002]
+        )
+        self.assertEqual(last.context["result_count"], 1002)
 
     def test_local_relation_table_route_ignores_hidden_column_filter(self):
         response = self.client.get(
@@ -757,7 +766,11 @@ class GeoDataSetLocalRelationRuntimeRouteTestCase(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["X-Total-Count"], "1002")
         self.assertEqual(len(response["X-Data-Version"]), 12)
-        self.assertEqual(len(self._streaming_json(response)["features"]), 1002)
+        with patch.object(
+            connection, "chunked_cursor", wraps=connection.chunked_cursor
+        ) as chunked_cursor:
+            self.assertEqual(len(self._streaming_json(response)["features"]), 1002)
+            chunked_cursor.assert_called_once()
 
     def test_local_relation_geojson_route_rejects_large_unbounded_request(self):
         with connection.cursor() as cursor:
@@ -822,6 +835,19 @@ class GeoDataSetLocalRelationRuntimeRouteTestCase(TestCase):
         self.assertEqual(len(data["features"]), 1)
         self.assertEqual(data["features"][0]["id"], 2)
         self.assertEqual(data["features"][0]["properties"]["nuts_id"], "DE-B")
+
+    @patch("maps.mixins.MAX_UNBOUNDED_GEOJSON_FEATURES", 1)
+    def test_large_local_map_waits_for_an_allowed_filter(self):
+        url = reverse("geodataset-map", kwargs={"pk": self.dataset.pk})
+        for params in ({}, {"hidden_code": "hidden-a"}, {"nuts_id": ""}):
+            response = self.client.get(url, params)
+            config = response.context["map_config"]
+            self.assertFalse(config["loadFeatures"])
+            self.assertIn("nuts_id", config["requiredFeatureFilters"])
+            self.assertContains(response, "Choose a filter")
+        for params in ({"nuts_id": "DE-A"}, {"id": 1}):
+            response = self.client.get(url, params)
+            self.assertTrue(response.context["map_config"]["loadFeatures"])
 
     def test_local_relation_map_config_lists_visible_popup_fields(self):
         response = self.client.get(

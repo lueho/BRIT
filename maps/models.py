@@ -1609,6 +1609,9 @@ class GeoDatasetSource(models.Model):
 
     class ConnectorType(models.TextChoices):
         WFS = "wfs", "WFS"
+        DOWNLOAD = "download", "File download"
+        ARCGIS_REST = "arcgis_rest", "ArcGIS REST"
+        LOCAL_RELATION = "local_relation", "Local relation"
 
     slug = models.SlugField(unique=True)
     name = models.CharField(max_length=255)

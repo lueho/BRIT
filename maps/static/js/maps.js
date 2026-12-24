@@ -1154,7 +1154,16 @@ function clickedFilterButton() {
     } catch (error) {
         console.warn('Filter parameters could not be parsed:', error);
     }
-    if (mapConfig.guardUnfilteredLoad && !hasConstrainingFilterParameters(params)) {
+    if (mapConfig.requiredFeatureFilters) {
+        const allowed = new Set(mapConfig.requiredFeatureFilters);
+        const selected = Array.from(new URLSearchParams(params)).some(
+            ([name, value]) => allowed.has(name) && value.trim() !== ''
+        );
+        if (!selected) {
+            showMapOverlay();
+            return;
+        }
+    } else if (mapConfig.guardUnfilteredLoad && !hasConstrainingFilterParameters(params)) {
         const proceed = window.confirm(
             'No filter parameters are selected. ' +
             'Loading the complete dataset can take a while. Load everything anyway?'

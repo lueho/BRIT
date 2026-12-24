@@ -67,8 +67,12 @@
                                         aria-label="Dismiss map warning"
                                         onclick="hideMapOverlay()"></button>
                                 <p>
-                                    This dataset is large. Loading it completely can take a while. Please choose filter
-                                    parameters first. Clicking Filter without any parameters loads the complete dataset.
+                                    {% if map_config.requiredFeatureFilters %}
+                                        Choose a filter to display features from this large dataset.
+                                    {% else %}
+                                        This dataset is large. Loading it completely can take a while. Please choose filter
+                                        parameters first. Clicking Filter without any parameters loads the complete dataset.
+                                    {% endif %}
                                 </p>
                             </div>
                         </div>
@@ -162,11 +166,11 @@
                                     <div id="summary-container">
                                         <p class="card-text">No data selected, yet.</p>
                                     </div>
-                                    {% if object.sources.first %}
+                                    {% if visible_sources %}
                                         <p class="card-text mt-3">
                                             <strong>Sources:</strong>
                                             <br>
-                                            {% for source in object.sources.all %}
+                                            {% for source in visible_sources %}
                                                 <a href="{% url 'source-detail-modal' source.id %}" class="modal-link">
                                                     {{ source.abbreviation }}
                                                     {% if not forloop.last %},{% endif %}

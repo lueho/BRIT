@@ -157,6 +157,27 @@ class LocalRelationRecord:
 
 
 @dataclass(frozen=True)
+class LocalRelationTableRows:
+    """Django Paginator asks for a count and one bounded slice per page."""
+
+    adapter: "LocalRelationDatasetRuntimeAdapter"
+    query_params: QueryDict
+
+    def count(self):
+        return self.adapter.get_record_count(query_params=self.query_params)
+
+    def __getitem__(self, page):
+        if not isinstance(page, slice) or page.stop is None or page.step is not None:
+            raise TypeError("Expected a bounded page slice.")
+        start = page.start or 0
+        return list(
+            self.adapter._iter_records(
+                query_params=self.query_params, limit=page.stop - start, offset=start
+            )
+        )
+
+
+@dataclass(frozen=True)
 class LocalRelationDatasetRuntimeAdapter:
     dataset: object
     runtime_configuration: object
@@ -421,7 +442,7 @@ class LocalRelationDatasetRuntimeAdapter:
         )
 
     def _iter_records(
-        self, query_params=None, pk=None, include_geometry=False, limit=None
+        self, query_params=None, pk=None, include_geometry=False, limit=None, offset=0
     ):
         self._validate_configured_columns()
         selected_columns = self._get_selected_columns()
@@ -449,7 +470,15 @@ class LocalRelationDatasetRuntimeAdapter:
         if limit is not None:
             sql += " LIMIT %s"
             params.append(limit)
-        with connection.cursor() as cursor:
+        if offset:
+            sql += " OFFSET %s"
+            params.append(offset)
+        # A regular PostgreSQL cursor buffers the entire result in the client,
+        # even if the HTTP response then streams one feature at a time.
+        stream = limit is None and not connection.settings_dict.get(
+            "DISABLE_SERVER_SIDE_CURSORS"
+        )
+        with connection.chunked_cursor() if stream else connection.cursor() as cursor:
             cursor.execute(sql, params)
             for row in cursor:
                 yield self._build_record(

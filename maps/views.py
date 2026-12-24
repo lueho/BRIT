@@ -22,10 +22,13 @@ from rest_framework.views import APIView, Response
 from maps.geojson_assets import get_static_region_geojson_url
 from maps.mixins import (
     GEOJSON_CONTROL_QUERY_PARAMS,
+    exceeds_unbounded_geojson_limit,
     get_unbounded_geojson_rejection_response,
+    has_bounded_geojson_query_param,
 )
 from maps.runtime_adapters import (
     MAX_LOCAL_RELATION_FILTER_SEARCH_LENGTH,
+    LocalRelationTableRows,
     get_dataset_runtime_adapter,
 )
 from maps.serializers import (
@@ -412,6 +415,12 @@ class MapMixin:
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        # A published dataset can still have private bibliography entries.
+        sources = getattr(getattr(self, "object", None), "sources", None)
+        if sources is not None:
+            context["visible_sources"] = filter_queryset_for_user(
+                sources.all(), self.request.user
+            )
         context.update(
             {
                 "map_title": self.get_map_title(),
@@ -566,13 +575,6 @@ class GeoDataSetDetailView(MapMixin, UserCreatedObjectDetailView):
             .select_related("region", "map_configuration", "runtime_configuration")
             .prefetch_related("sources", "column_policies")
         )
-
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context["visible_sources"] = filter_queryset_for_user(
-            self.object.sources.all(), self.request.user
-        )
-        return context
 
     def get_map_title(self):
         return self.object.name
@@ -817,6 +819,15 @@ class GeoDataSetRuntimeMapView(
             ),
         }
         if is_local_relation:
+            # A map must not start with a request the GeoJSON endpoint rejects.
+            if exceeds_unbounded_geojson_limit(adapter.get_record_count()):
+                allowed = {"id", *adapter.get_filter_query_param_names()}
+                config = context["map_config"]
+                config["requiredFeatureFilters"] = sorted(allowed)
+                if not has_bounded_geojson_query_param(
+                    self.request, bounded_query_params=allowed
+                ):
+                    config["loadFeatures"] = False
             filter_form = build_local_relation_filter_form(
                 adapter.get_filterable_column_policies(),
                 data=self.request.GET or None,
@@ -844,7 +855,7 @@ class GeoDataSetRuntimeTableView(
         adapter = self.get_runtime_adapter()
         if not getattr(adapter, "uses_local_relation", False):
             return super().get(request, *args, **kwargs)
-        self.object_list = adapter.get_records(query_params=request.GET)
+        self.object_list = LocalRelationTableRows(adapter, request.GET)
         context = self.get_context_data(object_list=self.object_list)
         return self.render_to_response(context)
 
@@ -902,9 +913,7 @@ class GeoDataSetRuntimeTableView(
             context_update.update(
                 {
                     "filter": SimpleNamespace(form=filter_form),
-                    "result_count": adapter.get_record_count(
-                        query_params=self.request.GET
-                    ),
+                    "result_count": context["paginator"].count,
                     "displayed_result_count": len(context["object_list"]),
                 }
             )
