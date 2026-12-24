@@ -868,6 +868,22 @@ class GeoDataSetLocalRelationRuntimeRouteTestCase(TestCase):
         self.assertEqual([feature["id"] for feature in data["features"]], [2])
 
     @patch("maps.mixins.MAX_UNBOUNDED_GEOJSON_FEATURES", 1)
+    def test_feature_id_lookup_survives_switching_between_map_and_table(self):
+        self.dataset.column_policies.update(is_filterable=False)
+        response = self.client.get(self.dataset.get_map_url(), {"id": "2"})
+        table = self.client.get(response.context["table_url"])
+        self.assertEqual(table.context["result_count"], 1)
+        self.assertEqual([row["object"].pk for row in table.context["table_rows"]], [2])
+        self.assertEqual(table.context["filter"].form["id"].value(), "2")
+        self.assertEqual(table.context["map_url"], self.dataset.get_map_url() + "?id=2")
+        self.assertContains(response, 'id="map-table-link"')
+
+    def test_table_parses_feature_id_like_the_geojson_route(self):
+        url = reverse("geodataset-table", kwargs={"pk": self.dataset.pk})
+        self.assertEqual(self.client.get(url, {"id": "abc"}).status_code, 400)
+        self.assertEqual(self.client.get(url, {"id": "99"}).context["result_count"], 0)
+
+    @patch("maps.mixins.MAX_UNBOUNDED_GEOJSON_FEATURES", 1)
     def test_large_local_geojson_rejects_blank_or_invalid_integer_id(self):
         url = reverse("geodataset-features-geojson", kwargs={"pk": self.dataset.pk})
         for value in ("  ", "abc"):

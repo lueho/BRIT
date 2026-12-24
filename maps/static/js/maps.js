@@ -405,6 +405,10 @@ function updateUrlSearchParams() {
     const url = new URL(window.location);
     url.search = params.toString();
     window.history.replaceState({}, '', url.toString());
+    const tableLink = document.getElementById('map-table-link');
+    if (tableLink) {
+        tableLink.search = url.search;
+    }
 }
 
 function cleanup() {

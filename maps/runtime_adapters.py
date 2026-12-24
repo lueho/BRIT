@@ -162,9 +162,12 @@ class LocalRelationTableRows:
 
     adapter: "LocalRelationDatasetRuntimeAdapter"
     query_params: QueryDict
+    feature_id: object = None
 
     def count(self):
-        return self.adapter.get_record_count(query_params=self.query_params)
+        return self.adapter.get_record_count(
+            query_params=self.query_params, pk=self.feature_id
+        )
 
     def __getitem__(self, page):
         if not isinstance(page, slice) or page.stop is None or page.step is not None:
@@ -172,7 +175,10 @@ class LocalRelationTableRows:
         start = page.start or 0
         return list(
             self.adapter._iter_records(
-                query_params=self.query_params, limit=page.stop - start, offset=start
+                query_params=self.query_params,
+                pk=self.feature_id,
+                limit=page.stop - start,
+                offset=start,
             )
         )
 

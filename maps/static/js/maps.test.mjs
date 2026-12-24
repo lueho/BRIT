@@ -97,6 +97,27 @@ function setup({
     return { sandbox, calls, mapConfig, window };
 }
 
+test("the Table link follows live feature lookups and multi-value filters", () => {
+    const parsedParams = new URLSearchParams("id=42");
+    const { sandbox } = setup({ parsedParams });
+    const link = new URL("https://example.org/datasets/3/table/?page=4&id=7");
+    sandbox.document.getElementById = id => id === "map-table-link" ? link : null;
+
+    sandbox.updateUrlSearchParams();
+    assert.equal(link.pathname, "/datasets/3/table/");
+    assert.equal(link.search, "?id=42");
+
+    parsedParams.delete("id");
+    parsedParams.append("street", "Am Markt");
+    parsedParams.append("street", "Südstraße");
+    sandbox.updateUrlSearchParams();
+    assert.equal(link.search, "?" + parsedParams.toString());
+
+    parsedParams.delete("street");
+    sandbox.updateUrlSearchParams();
+    assert.equal(link.search, "");
+});
+
 test("hasConstrainingFilterParameters ignores scope and navigation params", () => {
     const { sandbox } = setup();
     const onlyScope = new URLSearchParams({ scope: "published", page: "2" });

@@ -859,7 +859,11 @@ class GeoDataSetRuntimeTableView(
         adapter = self.get_runtime_adapter()
         if not getattr(adapter, "uses_local_relation", False):
             return super().get(request, *args, **kwargs)
-        self.object_list = LocalRelationTableRows(adapter, request.GET)
+        self.object_list = LocalRelationTableRows(
+            adapter,
+            request.GET,
+            feature_id=adapter.get_feature_id_from_query(request.GET),
+        )
         context = self.get_context_data(object_list=self.object_list)
         return self.render_to_response(context)
 
@@ -874,6 +878,11 @@ class GeoDataSetRuntimeTableView(
             data=self.request.GET or None,
             filter_specs=adapter.get_filter_specs() if is_local_relation else None,
             options_url=self.get_filter_options_url,
+            feature_id_fallback=is_local_relation
+            and (
+                self.object_list.feature_id is not None
+                or exceeds_unbounded_geojson_limit(context["paginator"].count)
+            ),
         )
         context_update = {
             "dataset": dataset,
