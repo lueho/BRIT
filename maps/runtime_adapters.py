@@ -275,6 +275,17 @@ class LocalRelationDatasetRuntimeAdapter:
             names.update(self._get_range_param_names(column_name, value_types))
         return names
 
+    def get_feature_id_from_query(self, query_params):
+        values = _get_query_param_values(query_params, "id")
+        if not values:
+            return None
+        primary_key = self.runtime_configuration.primary_key_column
+        for column in self._get_existing_columns():
+            if column["column_name"] == primary_key:
+                value_type = get_filter_value_type(column["data_type"])
+                return parse_filter_value("id", value_type, values[-1])
+        raise ImproperlyConfigured(f"Missing primary key column: {primary_key}.")
+
     def search_filter_values(self, column_name, query):
         if column_name not in self.get_filterable_column_names():
             raise Http404("Column is not filterable.")

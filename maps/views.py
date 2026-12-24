@@ -820,7 +820,10 @@ class GeoDataSetRuntimeMapView(
         }
         if is_local_relation:
             # A map must not start with a request the GeoJSON endpoint rejects.
-            if exceeds_unbounded_geojson_limit(adapter.get_record_count()):
+            requires_filter = exceeds_unbounded_geojson_limit(
+                adapter.get_record_count()
+            )
+            if requires_filter:
                 allowed = {"id", *adapter.get_filter_query_param_names()}
                 config = context["map_config"]
                 config["requiredFeatureFilters"] = sorted(allowed)
@@ -833,6 +836,7 @@ class GeoDataSetRuntimeMapView(
                 data=self.request.GET or None,
                 filter_specs=adapter.get_filter_specs(),
                 options_url=self.get_filter_options_url,
+                feature_id_fallback=requires_filter,
             )
             context_update["filter"] = SimpleNamespace(form=filter_form)
         context.update(context_update)
@@ -1016,7 +1020,7 @@ class GeoDataSetRuntimeFeatureGeoJSONView(
         adapter = self.get_runtime_adapter()
         if not getattr(adapter, "uses_local_relation", False):
             raise Http404("Dataset does not use a local relation runtime.")
-        feature_id = request.GET.get("id")
+        feature_id = adapter.get_feature_id_from_query(request.GET)
         count = adapter.get_record_count(query_params=request.GET, pk=feature_id)
         rejection_response = get_unbounded_geojson_rejection_response(
             request,

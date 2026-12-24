@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import DatabaseError, connection, transaction
@@ -428,6 +429,52 @@ class ImportGeoDatasetPointsTests(TestCase):
         self.assertEqual(str(adapter.get_record(1)), "Oak")
         self.assertEqual(str(adapter.get_record(2)), "Beech")
         self.assertEqual(adapter.get_record_count({"source_key": "second"}), 1)
+
+    def import_and_delete_collection(self):
+        self.add_source("second", name="Beech")
+        self.manifest["collection"] = {
+            "region": "XY",
+            "name": "Combined",
+            "members": ["first", "second"],
+            "description": "Two surveys",
+        }
+        self.run_import()
+        collection = GeoDataset.objects.get(external_snapshot__isnull=True)
+        relation = collection.runtime_configuration.relation_name
+        self.owner.user_permissions.add(
+            Permission.objects.get(codename="delete_geodataset")
+        )
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse("geodataset-delete-modal", kwargs={"pk": collection.pk})
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(GeoDataset.objects.filter(pk=collection.pk).exists())
+        return relation
+
+    def test_replay_restores_a_deleted_collection_using_the_same_snapshots(self):
+        relation = self.import_and_delete_collection()
+        self.run_import()
+        restored = GeoDataset.objects.get(external_snapshot__isnull=True)
+        self.assertTrue(restored.is_private)
+        self.assertEqual(restored.runtime_configuration.relation_name, relation)
+        self.assertEqual(GeoDatasetImportRun.objects.count(), 2)
+        self.assertEqual(restored.sources.count(), 2)
+        adapter = get_dataset_runtime_adapter(restored)
+        self.assertEqual(str(adapter.get_record(1)), "Oak")
+        self.assertEqual(str(adapter.get_record(2)), "Beech")
+
+    def test_replay_rejects_an_unrelated_view_under_the_same_name(self):
+        relation = self.import_and_delete_collection()
+        with connection.cursor() as cursor:
+            cursor.execute(f"DROP VIEW geodataset_snapshots.{relation}")
+            cursor.execute(
+                f"CREATE VIEW geodataset_snapshots.{relation} AS "
+                "SELECT generate_series(1, 2) AS feature_id"
+            )
+        with self.assertRaisesRegex(CommandError, "view definition"):
+            self.run_import()
+        self.assertEqual(GeoDataset.objects.count(), 2)
 
     def test_duplicate_feature_id_across_collection_members_rolls_back(self):
         self.add_source("second")

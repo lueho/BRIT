@@ -717,7 +717,12 @@ def build_local_relation_filter_field(spec, label, data, options_url):
 
 
 def build_local_relation_filter_form(
-    column_policies, data=None, filter_specs=None, options_url=None
+    column_policies,
+    data=None,
+    filter_specs=None,
+    options_url=None,
+    *,
+    feature_id_fallback=False,
 ):
     fields = {}
     for policy in column_policies:
@@ -728,6 +733,8 @@ def build_local_relation_filter_form(
         fields[policy.column_name] = build_local_relation_filter_field(
             spec, label, data, options_url
         )
+    if feature_id_fallback and not fields:
+        fields["id"] = CharField(label="Feature ID", required=False)
     if filter_specs:
         fields["Media"] = LocalRelationFilterMedia
     form_class = type("LocalRelationFilterForm", (Form,), fields)

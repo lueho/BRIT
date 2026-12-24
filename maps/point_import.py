@@ -270,7 +270,24 @@ def create_collection_view(cursor, relation, columns, members):
             f"SELECT id + {offset} AS id, {names}, geom FROM {SCHEMA}.{table}"
         )
         offset += count
-    cursor.execute(f"CREATE VIEW {SCHEMA}.{relation} AS " + " UNION ALL ".join(selects))
-    cursor.execute(f"SELECT count(DISTINCT feature_id) FROM {SCHEMA}.{relation}")
+    qualified = f"{SCHEMA}.{relation}"
+    query = " UNION ALL ".join(selects)
+    cursor.execute("SELECT to_regclass(%s)", [qualified])
+    if cursor.fetchone()[0] is None:
+        cursor.execute(f"CREATE VIEW {qualified} AS {query}")
+    else:
+        # Deleting the private registration leaves the physical view behind.
+        # Compare PostgreSQL's canonical definitions before reattaching it.
+        cursor.execute(f"CREATE TEMP VIEW {relation} AS {query}")
+        cursor.execute(
+            "SELECT definition = pg_get_viewdef(%s::regclass) FROM pg_views "
+            "WHERE schemaname = %s AND viewname = %s",
+            [f"pg_temp.{relation}", SCHEMA, relation],
+        )
+        matches = cursor.fetchone()
+        cursor.execute(f"DROP VIEW pg_temp.{relation}")
+        if matches != (True,):
+            raise CommandError("Stored collection view definition does not match.")
+    cursor.execute(f"SELECT count(DISTINCT feature_id) FROM {qualified}")
     if cursor.fetchone()[0] != offset:
         raise CommandError("Collection members must have distinct feature_id values.")

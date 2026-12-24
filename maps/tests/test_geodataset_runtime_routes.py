@@ -849,6 +849,32 @@ class GeoDataSetLocalRelationRuntimeRouteTestCase(TestCase):
             response = self.client.get(url, params)
             self.assertTrue(response.context["map_config"]["loadFeatures"])
 
+    @patch("maps.mixins.MAX_UNBOUNDED_GEOJSON_FEATURES", 1)
+    def test_large_local_map_offers_feature_lookup_without_column_filters(self):
+        self.dataset.column_policies.update(is_filterable=False)
+        url = self.dataset.get_map_url()
+        response = self.client.get(url)
+        config = response.context["map_config"]
+        self.assertFalse(config["loadFeatures"])
+        self.assertEqual(config["requiredFeatureFilters"], ["id"])
+        self.assertContains(response, 'name="id"')
+        self.assertContains(response, "Feature ID")
+
+        response = self.client.get(url, {"id": "2"})
+        self.assertTrue(response.context["map_config"]["loadFeatures"])
+        self.assertEqual(response.context["filter"].form["id"].value(), "2")
+        features_url = response.context["map_config"]["featuresLayerGeometriesUrl"]
+        data = self._streaming_json(self.client.get(features_url, {"id": "2"}))
+        self.assertEqual([feature["id"] for feature in data["features"]], [2])
+
+    @patch("maps.mixins.MAX_UNBOUNDED_GEOJSON_FEATURES", 1)
+    def test_large_local_geojson_rejects_blank_or_invalid_integer_id(self):
+        url = reverse("geodataset-features-geojson", kwargs={"pk": self.dataset.pk})
+        for value in ("  ", "abc"):
+            with self.subTest(value=value):
+                response = self.client.get(url, {"id": value})
+                self.assertEqual(response.status_code, 400)
+
     def test_local_relation_map_config_lists_visible_popup_fields(self):
         response = self.client.get(
             reverse("geodataset-map", kwargs={"pk": self.dataset.pk})

@@ -253,7 +253,9 @@ creates a new dataset. A failed load rolls back the bundle's new tables,
 views and snapshots together and records failed runs for attempted loads.
 
 Each table has indexed EPSG:4326 point geometry and a trigger rejecting writes.
-The collection is a UNION ALL view of the named member snapshots. Its
+The collection is a UNION ALL view of the named member snapshots. If the
+private collection is deleted, replay compares the remaining view with a
+temporary view of the expected members before registering it again. Its
 integer feature routes are local to that collection version. Use
 `feature_id` for comparisons across versions. Review and publish each
 dataset independently. The collection description includes the provider
@@ -261,7 +263,9 @@ credits needed when member records are private.
 
 Large local maps require a filter before loading features. For a tree
 collection, for example, append `?source_key=elmshorn` to the map or
-GeoJSON URL. The table paginates the entire matching relation.
+GeoJSON URL. A large map with no filterable columns offers a feature ID
+lookup using the number from the feature detail URL, such as `?id=42`.
+The table paginates the entire matching relation.
 
 ### Current limits
 
