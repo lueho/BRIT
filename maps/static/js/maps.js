@@ -405,6 +405,10 @@ function updateUrlSearchParams() {
     const url = new URL(window.location);
     url.search = params.toString();
     window.history.replaceState({}, '', url.toString());
+    const tableLink = document.getElementById('map-table-link');
+    if (tableLink) {
+        tableLink.search = url.search;
+    }
 }
 
 function cleanup() {
@@ -569,7 +573,7 @@ async function fetchFeatureGeometries(params) {
     // Start with provided params, add featuresId if set
     const finalParams = params instanceof URLSearchParams ? params : new URLSearchParams(params || {});
     if (mapConfig.featuresId) {
-        finalParams.set('id', mapConfig.featuresId);
+        finalParams.set(mapConfig.featuresIdParam || 'id', mapConfig.featuresId);
     }
     const url = buildUrl(mapConfig.featuresLayerGeometriesUrl, finalParams);
 
@@ -1154,7 +1158,16 @@ function clickedFilterButton() {
     } catch (error) {
         console.warn('Filter parameters could not be parsed:', error);
     }
-    if (mapConfig.guardUnfilteredLoad && !hasConstrainingFilterParameters(params)) {
+    if (mapConfig.requiredFeatureFilters) {
+        const allowed = new Set(mapConfig.requiredFeatureFilters);
+        const selected = Array.from(new URLSearchParams(params)).some(
+            ([name, value]) => allowed.has(name) && value.trim() !== ''
+        );
+        if (!selected) {
+            showMapOverlay();
+            return;
+        }
+    } else if (mapConfig.guardUnfilteredLoad && !hasConstrainingFilterParameters(params)) {
         const proceed = window.confirm(
             'No filter parameters are selected. ' +
             'Loading the complete dataset can take a while. Load everything anyway?'

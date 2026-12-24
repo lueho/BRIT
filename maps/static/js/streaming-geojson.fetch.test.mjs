@@ -305,6 +305,20 @@ function jsonResponse(payload, extraHeaders = {}) {
   };
 }
 
+test("streaming feature lookups preserve configured ID filters and use the layer parameter", async () => {
+  const geojson = { type: "FeatureCollection", features: makeFeatures(1, "A") };
+  const { sandbox, calls } = makeSandbox({
+    "/geom?id=42": jsonResponse(geojson),
+    "/geom?id=A&id=B&feature-id=42": jsonResponse(geojson),
+  });
+  sandbox.mapConfig.featuresId = 42;
+  await sandbox.fetchFeatureGeometriesWithProgress();
+  sandbox.mapConfig.featuresIdParam = "feature-id";
+  await sandbox.fetchFeatureGeometriesWithProgress(new URLSearchParams("id=A&id=B"));
+  await settle();
+  assert.deepEqual(calls.stored, ["/geom?id=42", "/geom?id=A&id=B&feature-id=42"]);
+});
+
 test("no-store responses are rendered but not written to the IndexedDB cache", async () => {
   const geojson = { type: "FeatureCollection", features: makeFeatures(1, "P") };
   const { sandbox, calls } = makeSandbox({

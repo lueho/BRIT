@@ -186,9 +186,12 @@ These paths remain for existing Django-model datasets and source-domain maps. Ne
 ### External sources and versioned snapshots
 
 `GeoDatasetSource` is operator-managed metadata about an external provider
-endpoint (WFS first): slug, endpoint URL, feature type, attribution, licence
+endpoint (WFS, file download, ArcGIS REST or a local capture): slug, endpoint URL, feature type, attribution, licence
 URL and a protected link to a `bibliography.Source`. `is_enabled` marks a
 source usable but never schedules anything by itself.
+For a local capture, use the provider's landing page as the endpoint, the
+local relation as the feature type, and record the original selection and
+capture identity in the run's extraction specification.
 
 `GeoDatasetImportRun` records one import attempt against a source. On insert
 it captures `source_configuration` — the persisted endpoint, feature type,
@@ -219,22 +222,57 @@ records themselves cannot be removed with ordinary instance or
 collector; physical relation immutability and raw SQL or `QuerySet.update()`
 bypasses remain out of scope.
 
-Operator flow:
+### Importing point snapshots
 
-1. Register the provider as a `GeoDatasetSource` (metadata only).
-2. Record a `GeoDatasetImportRun` and mark it `succeeded` with its finish
-   timestamp once the data exists locally.
-3. Create the `GeoDatasetSnapshot` linking that run to the `local_relation`
-   `GeoDataset` that serves the imported data.
+Prepare a trusted version 1.0 point bundle with the acquisition tools. Put the
+directory outside the web root where the management command can read it.
+It contains `manifest.json` and a UTF-8 `<source_key>.csv.gz` for each source.
+The manifest defines the ordered columns, visible label, permissions,
+provider metadata, raw capture checksums, selection rules, counts and
+optional collection membership. Each row needs a unique `feature_id`, a
+matching `source_key` and WGS84 `longitude` and `latitude`. Original JSON
+properties use a private column.
 
-Non-goals for this foundation slice: no fetching, importing or scheduling; no
-raw-data tables or row ingestion; no physical relation immutability; no
-automatic inventory compatibility or dataset publication. Acquisition and
-provider mapping code live outside the registry.
+Use an active owner and load the referenced published NUTS and LAU regions
+first. The database role needs permission to create the
+`geodataset_snapshots` schema and its tables, functions and views. Run in
+the application container with the target database configured.
+
+```sh
+python manage.py import_geodataset_points "$BUNDLE_DIR" --owner-id "$OWNER_ID"
+python manage.py import_geodataset_points "$BUNDLE_DIR" --owner-id "$OWNER_ID" --apply
+```
+
+The first command validates and imports inside a transaction, then rolls it
+back. The second commits the same checks. The command creates private
+datasets and bibliography entries, reuses matching references, and records
+the extraction specification and source configuration for each new snapshot.
+An existing provider must be enabled and match its registered metadata.
+An identical import reuses the owner's matching datasets. A new capture
+creates a new dataset. A failed load rolls back the bundle's new tables,
+views and snapshots together and records failed runs for attempted loads.
+
+Each table has indexed EPSG:4326 point geometry and a trigger rejecting writes.
+The collection is a UNION ALL view of the named member snapshots. If the
+private collection is deleted, replay compares the remaining view with a
+temporary view of the expected members before registering it again. Its
+integer feature routes are local to that collection version. Use
+`feature_id` for comparisons across versions. Review and publish each
+dataset independently. The collection description includes the provider
+credits needed when member records are private.
+
+Large local maps require a filter before loading features. For a tree
+collection, for example, append `?source_key=elmshorn` to the map or
+GeoJSON URL. A large map with no filterable columns offers a feature ID
+lookup using the number from the feature detail URL, such as `?feature-id=42`.
+Existing `?id=42` links also select the feature unless the dataset has a
+filterable `id` column. In that case `id` filters the column and accepts
+multiple values like any other column filter.
+The table paginates the entire matching relation.
 
 ### Current limits
 
-- Federation, automated refresh and data version pinning, exports, summaries, schema-drift checks, and inventory version pinning are later roadmap phases; physical relation immutability is not part of the source/run/snapshot foundation.
+- Federation, automated refresh, exports, summaries, schema-drift checks and inventory version pinning are later roadmap phases.
 - The generic runtime does not accept arbitrary SQL or user-defined expressions.
 - A production pilot should still validate the full operator workflow before broad use.
 

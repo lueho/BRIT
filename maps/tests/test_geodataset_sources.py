@@ -53,6 +53,15 @@ class GeoDatasetSourceTestCase(TestCase):
         self.assertEqual(source.connector_type, GeoDatasetSource.ConnectorType.WFS)
         self.assertFalse(source.is_enabled)
 
+    def test_run_records_actual_connector_for_non_wfs_sources(self):
+        for connector in ("download", "arcgis_rest", "local_relation"):
+            with self.subTest(connector=connector):
+                source = self.make_source(slug=connector, connector_type=connector)
+                source.full_clean()
+                source.save()
+                run = GeoDatasetImportRun.objects.create(source=source)
+                self.assertEqual(run.source_configuration["connector_type"], connector)
+
     def test_sources_order_by_name(self):
         self.make_source(slug="zeta", name="Zeta").save()
         self.make_source(slug="alpha", name="Alpha").save()

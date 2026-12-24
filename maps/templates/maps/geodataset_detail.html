@@ -52,7 +52,9 @@
 {% endblock detail_top_image %}
 
 {% block detail_body %}
-  {% if object.description %}<p class="card-text">{{ object.description }}</p>{% endif %}
+  {% if object.description %}
+    <p class="card-text text-break">{{ object.description|urlize|linebreaksbr }}</p>
+  {% endif %}
   {% if object.region %}
     <p class="card-text">
       <strong>Region:</strong>

@@ -88,14 +88,54 @@ function setup({
     sandbox.getQueryParameters = () => new URLSearchParams();
     sandbox.fetchRegionGeometry = () => Promise.resolve();
     sandbox.fetchCatchmentGeometry = () => Promise.resolve();
+    const fetchFeatureGeometries = sandbox.fetchFeatureGeometries;
     sandbox.fetchFeatureGeometries = () => Promise.resolve();
     sandbox.fetchFeaturesLayerSummary = () => Promise.resolve();
     sandbox.removeExistingLayer = () => {};
     sandbox.refreshMap = () => {};
     sandbox.hideLoadingIndicator = () => {};
     sandbox.showLoadingIndicator = () => {};
-    return { sandbox, calls, mapConfig, window };
+    return { sandbox, calls, mapConfig, window, fetchFeatureGeometries };
 }
+
+test("a feature detail uses the lookup parameter configured for its layer", async () => {
+    const { sandbox, mapConfig, fetchFeatureGeometries } = setup();
+    mapConfig.featuresLayerGeometriesUrl = "/geometries/";
+    mapConfig.featuresId = 42;
+    let request;
+    sandbox.fetchWithVersionValidation = async url => {
+        request = new URL(url);
+        return { data: {} };
+    };
+    sandbox.renderFeatures = () => {};
+    await fetchFeatureGeometries();
+    assert.equal(request.search, "?id=42");
+
+    mapConfig.featuresIdParam = "feature-id";
+    await fetchFeatureGeometries();
+    assert.equal(request.search, "?feature-id=42");
+});
+
+test("the Table link follows live feature lookups and multi-value filters", () => {
+    const parsedParams = new URLSearchParams("id=42");
+    const { sandbox } = setup({ parsedParams });
+    const link = new URL("https://example.org/datasets/3/table/?page=4&id=7");
+    sandbox.document.getElementById = id => id === "map-table-link" ? link : null;
+
+    sandbox.updateUrlSearchParams();
+    assert.equal(link.pathname, "/datasets/3/table/");
+    assert.equal(link.search, "?id=42");
+
+    parsedParams.delete("id");
+    parsedParams.append("street", "Am Markt");
+    parsedParams.append("street", "Südstraße");
+    sandbox.updateUrlSearchParams();
+    assert.equal(link.search, "?" + parsedParams.toString());
+
+    parsedParams.delete("street");
+    sandbox.updateUrlSearchParams();
+    assert.equal(link.search, "");
+});
 
 test("hasConstrainingFilterParameters ignores scope and navigation params", () => {
     const { sandbox } = setup();
@@ -193,6 +233,23 @@ test("deferred features flag the unfiltered-load guard", () => {
     sandbox.loadLayers(new URLSearchParams());
     assert.equal(mapConfig.guardUnfilteredLoad, true);
     assert.equal(calls.showMapOverlay, 1);
+});
+
+test("large local relations require an allowed filter even after earlier filters", () => {
+    const parsedParams = new URLSearchParams({ hidden: "x", nuts_id: " " });
+    const { sandbox, calls, mapConfig } = setup({ parsedParams });
+    mapConfig.requiredFeatureFilters = ["id", "nuts_id"];
+    sandbox.clickedFilterButton();
+    assert.equal(calls.confirm, 0);
+    assert.equal(calls.loadLayers.length, 0);
+    assert.equal(calls.showMapOverlay, 1);
+    parsedParams.set("nuts_id", "DE-A");
+    sandbox.clickedFilterButton();
+    assert.equal(calls.loadLayers.length, 1);
+    parsedParams.delete("nuts_id");
+    sandbox.clickedFilterButton();
+    assert.equal(calls.loadLayers.length, 1);
+    assert.equal(calls.showMapOverlay, 2);
 });
 
 test("unfiltered click on a guarded map asks for confirmation and aborts when declined", () => {

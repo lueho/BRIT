@@ -94,6 +94,11 @@ def get_view_geojson_bounded_query_params(view):
     return bounded_query_params
 
 
+def exceeds_unbounded_geojson_limit(count, max_features=None):
+    limit = MAX_UNBOUNDED_GEOJSON_FEATURES if max_features is None else max_features
+    return limit is not None and count > limit
+
+
 def get_unbounded_geojson_rejection_response(
     request,
     count,
@@ -106,8 +111,7 @@ def get_unbounded_geojson_rejection_response(
         MAX_UNBOUNDED_GEOJSON_FEATURES if max_features is None else max_features
     )
     if (
-        max_features is None
-        or count <= max_features
+        not exceeds_unbounded_geojson_limit(count, max_features)
         or bbox is not None
         or has_bounded_geojson_query_param(
             request,
