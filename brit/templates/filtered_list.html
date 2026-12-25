@@ -16,7 +16,7 @@
     <div class="col-lg-8 order-2 order-lg-1">
       <div class="card shadow">
         <div class="card-header py-3">
-          <div class="d-flex align-items-center justify-content-between">
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
             {% block list_card_header_lead %}
               <h5 class="mb-0">
                 {% block list_card_header %}
@@ -30,7 +30,7 @@
                 {% endblock list_card_header %}
               </h5>
             {% endblock list_card_header_lead %}
-            <div class="d-flex align-items-center justify-content-end flex-wrap gap-2">
+            <div class="d-flex align-items-center flex-wrap gap-2 mw-100 justify-content-center justify-content-sm-end">
               {% block list_primary_actions %}
               {% endblock list_primary_actions %}
               {# View toggle (List / Featured / Map) – peer representations of the same dataset. #}
