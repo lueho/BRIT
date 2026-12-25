@@ -11,6 +11,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, connection, transaction
 from django.db.models import Q
 from django.utils import timezone
+from django.utils.text import normalize_newlines
 
 from bibliography.models import Licence, Source
 from maps.models import (
@@ -170,18 +171,18 @@ def _verify_credits(dataset, references, items):
     # A previous registration may have been edited independently of its run.
     # Never propagate missing or unrelated references to another collection.
     actual_sources = set(dataset.sources.values_list("pk", flat=True))
-    description = (dataset.description or "").replace("\r\n", "\n")
-    display = dataset.display_attribution.replace("\r\n", "\n")
+    description = normalize_newlines(dataset.description or "")
+    display = normalize_newlines(dataset.display_attribution)
     # The original 1.0 importer separated the attribution and licence with a comma.
     missing_credit = any(
-        _credits(item) not in description
-        and _credits(item, separator=", ") not in description
+        normalize_newlines(_credits(item)) not in description
+        and normalize_newlines(_credits(item, separator=", ")) not in description
         for item in items
     )
     if (
         missing_credit
         or actual_sources != {ref.pk for ref in references}
-        or display != _display_attribution(items)
+        or display != normalize_newlines(_display_attribution(items))
     ):
         raise CommandError(f"Source credits have changed for dataset #{dataset.pk}.")
 

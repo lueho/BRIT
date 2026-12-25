@@ -532,6 +532,15 @@ class ImportGeoDatasetPointsTests(TestCase):
         with self.assertRaisesRegex(CommandError, "credits"):
             self.run_import()
 
+    def test_replay_accepts_multiline_credits_with_windows_line_endings(self):
+        self.manifest["schema_version"] = "1.1"
+        item = self.manifest["sources"]["first"]
+        notice = "Survey office\r\nData modified"
+        item.update(display_attribution=notice, attribution=notice)
+        self.run_import()
+        self.run_import()
+        self.assertEqual(GeoDataset.objects.count(), 1)
+
     def test_replay_supports_original_version_1_0_credits(self):
         self.run_import()
         original = GeoDataset.objects.get()
