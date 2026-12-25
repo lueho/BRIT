@@ -409,6 +409,93 @@ class ImportGeoDatasetPointsTests(TestCase):
             str(get_dataset_runtime_adapter(refreshed).get_record(1)), "Birch"
         )
 
+    def import_coverage_collection(self):
+        self.add_source("second", longitude=10.104)
+        self.add_source("historical", name="Earlier observation")
+        self.manifest["collection"] = {
+            "region": "XY",
+            "name": "Combined",
+            "members": ["first", "second"],
+            "description": "Two surveys",
+        }
+        self.run_import()
+        return GeoDataset.objects.get(external_snapshot__isnull=True)
+
+    @patch("maps.mixins.MAX_UNBOUNDED_GEOJSON_FEATURES", 1)
+    def test_large_collection_map_opens_with_coverage_and_keeps_filtered_links(self):
+        dataset = self.import_coverage_collection()
+        self.client.force_login(self.owner)
+        response = self.client.get(dataset.get_map_url())
+        config = response.context["map_config"]
+        self.assertFalse(config["loadFeatures"])
+        self.assertEqual(
+            config["coverageUrl"],
+            reverse("geodataset-coverage", kwargs={"pk": dataset.pk}),
+        )
+        self.assertContains(response, "No records in this collection")
+        self.assertNotContains(response, "Choose a filter")
+        self.assertContains(response, "2 records in the full collection")
+        self.assertNotContains(response, "No data selected")
+        self.assertNotContains(response, 'id="options-tab"')
+        filtered = self.client.get(dataset.get_map_url(), {"source_key": "first"})
+        self.assertTrue(filtered.context["map_config"]["loadFeatures"])
+        self.assertEqual(
+            self.client.get(config["featuresLayerGeometriesUrl"]).status_code, 400
+        )
+
+    def test_collection_coverage_counts_members_only_and_rechecks_access(self):
+        dataset = self.import_coverage_collection()
+        url = reverse("geodataset-coverage", kwargs={"pk": dataset.pk})
+        self.client.force_login(self.owner)
+        response = self.client.get(url)
+        self.assertEqual(response.json(), {"scale": 100, "cells": [[1010, 5320, 2]]})
+        self.assertIn("no-store", response["Cache-Control"])
+        provider = GeoDataset.objects.get(
+            external_snapshot__import_run__source__slug="test-first"
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("geodataset-coverage", kwargs={"pk": provider.pk})
+            ).status_code,
+            404,
+        )
+        self.client.force_login(get_user_model().objects.create_user(username="other"))
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.logout()
+        self.assertEqual(self.client.get(url).status_code, 302)
+
+    def test_collection_zoom_returns_only_local_geometry_and_feature_id(self):
+        dataset = self.import_coverage_collection()
+        url = reverse("geodataset-coverage", kwargs={"pk": dataset.pk})
+        self.client.force_login(self.owner)
+        response = self.client.get(url, {"bbox": "10.099,53.19,10.102,53.21"})
+        self.assertEqual(response.json(), {"points": [[10.1, 53.2, 1]]})
+        adjacent = self.client.get(url, {"bbox": "10.1,53.2,10.104,53.21"})
+        self.assertEqual(adjacent.json(), response.json())
+        empty = self.client.get(url, {"bbox": "7.1,52,7.2,52.1"})
+        self.assertEqual(empty.json(), {"points": []})
+        for bbox in (
+            "",
+            "NaN,0,0,0",
+            "5,47,16,56",
+            "2,3,1,4",
+            "x,2,3",
+            "0,95,0.1,95.1",
+        ):
+            with self.subTest(bbox=bbox):
+                self.assertEqual(self.client.get(url, {"bbox": bbox}).status_code, 400)
+
+    def test_dense_viewport_falls_back_to_finer_cells_without_truncating(self):
+        dataset = self.import_coverage_collection()
+        self.client.force_login(self.owner)
+        url = reverse("geodataset-coverage", kwargs={"pk": dataset.pk})
+        with patch("maps.point_coverage.MAX_VIEWPORT_POINTS", 1):
+            response = self.client.get(url, {"bbox": "10.09,53.19,10.11,53.21"})
+        self.assertEqual(response.json()["scale"], 1000)
+        self.assertCountEqual(
+            response.json()["cells"], [[10100, 53200, 1], [10104, 53200, 1]]
+        )
+
     def test_combined_view_has_unique_local_keys_and_explicit_membership(self):
         self.add_source("second", name="Beech")
         self.add_source("historical", name="Earlier observation")

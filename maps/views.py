@@ -10,7 +10,9 @@ from django.forms import formset_factory
 from django.http import Http404, JsonResponse, StreamingHttpResponse
 from django.template.response import TemplateResponse
 from django.urls import NoReverseMatch, reverse, reverse_lazy
+from django.utils.decorators import method_decorator
 from django.views import View
+from django.views.decorators.cache import never_cache
 from django.views.generic import DetailView, TemplateView
 from django.views.generic.edit import FormMixin
 from django_filters.views import FilterView
@@ -26,6 +28,7 @@ from maps.mixins import (
     get_unbounded_geojson_rejection_response,
     has_bounded_geojson_query_param,
 )
+from maps.point_coverage import is_point_collection, point_coverage
 from maps.runtime_adapters import (
     FEATURE_ID_PARAM,
     MAX_LOCAL_RELATION_FILTER_SEARCH_LENGTH,
@@ -822,13 +825,17 @@ class GeoDataSetRuntimeMapView(
         }
         if is_local_relation:
             # A map must not start with a request the GeoJSON endpoint rejects.
-            requires_filter = exceeds_unbounded_geojson_limit(
-                adapter.get_record_count()
-            )
+            record_count = adapter.get_record_count()
+            requires_filter = exceeds_unbounded_geojson_limit(record_count)
             if requires_filter:
                 allowed = adapter.get_filter_query_param_names()
                 config = context["map_config"]
                 config["requiredFeatureFilters"] = sorted(allowed)
+                if is_point_collection(adapter):
+                    config["coverageUrl"] = reverse(
+                        "geodataset-coverage", kwargs={"pk": dataset.pk}
+                    )
+                    context_update["coverage_record_count"] = record_count
                 if not has_bounded_geojson_query_param(
                     self.request, bounded_query_params=allowed
                 ):
@@ -1053,6 +1060,17 @@ class GeoDataSetRuntimeFeatureGeoJSONView(
             "X-Total-Count, X-Cache-Status, X-Data-Version"
         )
         return response
+
+
+@method_decorator(never_cache, name="dispatch")
+class GeoDataSetRuntimeCoverageView(
+    GeoDataSetRuntimePermissionMixin, UserPassesTestMixin, View
+):
+    def get(self, request, *args, **kwargs):
+        adapter = self.get_runtime_adapter()
+        if not is_point_collection(adapter):
+            raise Http404("Coverage requires an imported point collection.")
+        return JsonResponse(point_coverage(adapter, request.GET.get("bbox")))
 
 
 class GeoDataSetRuntimeFilterOptionsView(

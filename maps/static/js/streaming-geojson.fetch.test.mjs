@@ -186,6 +186,25 @@ test("a newer load aborts the previous one and ignores its stale batches", async
   assert.equal(calls.rendered.length, 0, "no fallback full render");
 });
 
+test("returning to coverage stops the filtered stream even without a replacement stream", async () => {
+  const stream = controlledResponse(
+    JSON.stringify({ type: "FeatureCollection", features: makeFeatures(2500, "A") }),
+    120000,
+  );
+  const { sandbox, calls } = makeSandbox({ "/geom?f=a": stream });
+  const load = sandbox.fetchFeatureGeometriesWithProgress({ f: "a" });
+  stream.release(1);
+  await settle();
+  const displayed = calls.batches.length;
+  assert.ok(displayed > 0);
+  sandbox.cancelFeatureLoad();
+  stream.release(10);
+  assert.deepEqual(await load, { superseded: true });
+  assert.equal(calls.batches.length, displayed);
+  assert.equal(calls.progressVisible, false);
+  assert.equal(calls.stored.length, 0);
+});
+
 test("a failed stream removes its partially rendered layer", async () => {
   const a = controlledResponse(
     JSON.stringify({ type: "FeatureCollection", features: makeFeatures(2500, "A") }),

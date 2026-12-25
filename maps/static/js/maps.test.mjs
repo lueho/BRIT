@@ -235,6 +235,29 @@ test("deferred features flag the unfiltered-load guard", () => {
     assert.equal(calls.showMapOverlay, 1);
 });
 
+test("coverage replaces the blocking overlay and clearing a filter restores it", () => {
+    const parsedParams = new URLSearchParams();
+    const { sandbox, calls, mapConfig } = setup({ parsedParams });
+    mapConfig.coverageUrl = "/collection/coverage/";
+    mapConfig.requiredFeatureFilters = ["area"];
+    let rawRequests = 0;
+    sandbox.fetchFeatureGeometries = async () => { rawRequests++; };
+    sandbox.loadLayers(parsedParams);
+    assert.equal(calls.showMapOverlay, 0);
+    assert.equal(rawRequests, 0);
+    parsedParams.set("area", "Berlin");
+    sandbox.clickedFilterButton();
+    assert.equal(rawRequests, 1);
+    let cancelled = false;
+    sandbox.cancelFeatureLoad = () => { cancelled = true; };
+    parsedParams.delete("area");
+    sandbox.clickedFilterButton();
+    assert.equal(cancelled, true);
+    assert.equal(mapConfig.loadFeatures, false);
+    assert.equal(calls.showMapOverlay, 0);
+    assert.equal(rawRequests, 1);
+});
+
 test("large local relations require an allowed filter even after earlier filters", () => {
     const parsedParams = new URLSearchParams({ hidden: "x", nuts_id: " " });
     const { sandbox, calls, mapConfig } = setup({ parsedParams });

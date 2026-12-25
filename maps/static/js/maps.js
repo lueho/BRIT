@@ -18,6 +18,7 @@
  * @property mapConfig.catchmentLayerDetailsUrlTemplate // Endpoint for fetching feature details. Append feature id before using.
  * @property mapConfig.catchmentLayerStyle // Dictionary with Leaflet compatible style settings
  * @property mapConfig.loadFeatures // Can be used to prevent excessive traffic on first page load
+ * @property mapConfig.coverageUrl // Unfiltered point collection grid and local viewports
  * @property mapConfig.featuresId // If set, specific feature is loaded
  * @property mapConfig.featuresLayerGeometriesUrl // Endpoint for fetching feature geometries. Append query parameters as needed.
  * @property mapConfig.featuresLayerDetailsUrlTemplate // Endpoint for fetching feature details. Append feature id before using.
@@ -41,6 +42,7 @@ let map;
 let regionLayer;
 let catchmentLayer;
 let featuresLayer;
+let pointCoverage;
 // Bumped per loadLayers call; companion fetchers check it before rendering so
 // an out-of-order response from a superseded load cannot overwrite the map.
 let mapLoadGeneration = 0;
@@ -382,7 +384,10 @@ function refreshMap(promises, filterParameters, timeLimit = 120000) {
         .then(() => {
             promiseIsPending = false;
             orderLayers();
-            adjustMapBounds(filterParameters);
+            const fitted = adjustMapBounds(filterParameters);
+            if (pointCoverage && !mapConfig.loadFeatures) {
+                pointCoverage.show(fitted);
+            }
             layersLoaded();
         })
         .catch(error => {
@@ -570,6 +575,7 @@ async function fetchCatchmentGeometry(params, isCurrent = () => true) {
 
 async function fetchFeatureGeometries(params) {
     hideMapOverlay();
+    const generation = mapLoadGeneration;
     // Start with provided params, add featuresId if set
     const finalParams = params instanceof URLSearchParams ? params : new URLSearchParams(params || {});
     if (mapConfig.featuresId) {
@@ -585,9 +591,11 @@ async function fetchFeatureGeometries(params) {
 
     try {
         const { data, fromCache } = await fetchWithVersionValidation(url, cacheKey);
+        if (generation !== mapLoadGeneration) return;
         console.log(`Features ${fromCache ? 'loaded from cache' : 'fetched from network'}:`, data);
         renderFeatures(data);
     } catch (error) {
+        if (generation !== mapLoadGeneration) return;
         console.error('Error fetching feature geometries:', error);
         displayErrorMessage(error);
     }
@@ -660,11 +668,13 @@ function renderRegion(geoJson) {
     removeExistingLayer(regionLayer);
 
     // Render geodata on map
+    const coverage = pointCoverage && !mapConfig.loadFeatures;
     regionLayer = L.geoJson(geoJson, {
-        style: regionLayerStyle,
-        interactive: false,
+        style: coverage ? { ...regionLayerStyle, ...pointCoverage.regionStyle } : regionLayerStyle,
+        interactive: !!coverage,
         pane: 'regionPane',
     });
+    if (coverage) regionLayer.on('click', pointCoverage.showGap);
 
     regionLayer.addTo(map);
 }
@@ -1153,6 +1163,7 @@ function hasConstrainingFilterParameters(params) {
 
 function clickedFilterButton() {
     let params;
+    let loadFeatures = true;
     try {
         params = parseFilterParameters();
     } catch (error) {
@@ -1163,10 +1174,11 @@ function clickedFilterButton() {
         const selected = Array.from(new URLSearchParams(params)).some(
             ([name, value]) => allowed.has(name) && value.trim() !== ''
         );
-        if (!selected) {
+        if (!selected && !mapConfig.coverageUrl) {
             showMapOverlay();
             return;
         }
+        loadFeatures = selected;
     } else if (mapConfig.guardUnfilteredLoad && !hasConstrainingFilterParameters(params)) {
         const proceed = window.confirm(
             'No filter parameters are selected. ' +
@@ -1179,7 +1191,7 @@ function clickedFilterButton() {
         mapConfig.guardUnfilteredLoad = false;
     }
     prepareMapRefresh();
-    mapConfig.loadFeatures = true;
+    mapConfig.loadFeatures = loadFeatures;
     loadLayers(params);
 }
 
@@ -1195,6 +1207,9 @@ function loadMap(mapConfig) {
 
     adaptMapConfig();
     initializeRenderers();
+    if (mapConfig.coverageUrl) {
+        pointCoverage = createPointCoverage(map, mapConfig, featuresLayerStyle.renderer);
+    }
     prepareMapRefresh();
 
     try {
@@ -1276,6 +1291,7 @@ function loadLayers(params) {
     const promises = [];
     const generation = ++mapLoadGeneration;
     const isCurrent = () => generation === mapLoadGeneration;
+    pointCoverage?.hide();
 
     if (mapConfig.showComposedOf && mapConfig.composedOfRegionId) {
         mapConfig.loadFeatures = true;
@@ -1309,6 +1325,10 @@ function loadLayers(params) {
         if (mapConfig.loadFeaturesLayerSummary === true && mapConfig.featuresLayerSummariesUrl) {
             promises.push(fetchFeaturesLayerSummary(filterParameters, isCurrent));
         }
+    } else if (mapConfig.coverageUrl) {
+        if (typeof cancelFeatureLoad === 'function') cancelFeatureLoad();
+        hideMapError();
+        resetFeaturesLayer();
     } else {
         mapConfig.guardUnfilteredLoad = true;
         try {
@@ -1318,7 +1338,7 @@ function loadLayers(params) {
         }
     }
 
-    if (promises.length > 0) {
+    if (promises.length > 0 || mapConfig.coverageUrl) {
         Promise.all(promises)
             .then((results) => {
                 // A newer load owns the filter lock and bounds now; only

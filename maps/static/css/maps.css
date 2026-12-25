@@ -2,6 +2,50 @@
     position: relative;
 }
 
+.coverage-map .sidebar-tabs {
+    flex-wrap: wrap;
+}
+
+.coverage-map .map-card-body {
+    container: coverage / inline-size;
+}
+
+/* Stack the scale above the attribution when the map is too narrow for both. */
+@container coverage (max-width: 360px) {
+    .coverage-map .leaflet-bottom .leaflet-control-scale {
+        margin-bottom: 2.5rem;
+    }
+}
+
+#coverage-legend {
+    --coverage-empty: #9caebb;
+    --coverage-low: #22ae9e;
+    --coverage-mid: #00786c;
+    --coverage-high: #003c46;
+}
+
+.coverage-key {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.coverage-key::before {
+    content: "";
+    width: 0.85rem;
+    height: 0.85rem;
+    border-radius: 2px;
+}
+
+.coverage-empty::before {
+    background-color: var(--coverage-empty);
+    opacity: 0.55;
+}
+
+.coverage-low::before { background-color: var(--coverage-low); }
+.coverage-mid::before { background-color: var(--coverage-mid); }
+.coverage-high::before { background-color: var(--coverage-high); }
+
 /* Ensure TomSelect dropdowns appear above map elements */
 .ts-dropdown {
     z-index: 10000 !important;
