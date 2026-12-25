@@ -1,3 +1,4 @@
+from django import forms
 from django.contrib import admin, messages
 from django.contrib.gis.admin import GISModelAdmin
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -201,8 +202,40 @@ class RegionBoundaryModelAdmin(PolicyAdminMixin, GISModelAdmin):
             )
 
 
+class GeoDatasetAdminForm(forms.ModelForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.instance.pk:
+            return
+        runtime = self.instance.get_runtime_configuration()
+        if not runtime or runtime.backend_type != "local_relation":
+            return
+
+        # Imported points use the runtime relation and can lack all three
+        # legacy links. Preserve required validation for existing links.
+        for name in ("data_content_type", "data_object_id", "map_configuration"):
+            if name in self.fields and self.initial.get(name) is None:
+                self.fields[name].required = False
+
+    def clean(self):
+        cleaned = super().clean()
+        if "data_content_type" in cleaned and "data_object_id" in cleaned:
+            content_type = cleaned["data_content_type"]
+            object_id = cleaned["data_object_id"]
+            if content_type is None and object_id is not None:
+                self.add_error(
+                    "data_content_type", "Select a content type for this object ID."
+                )
+            elif content_type is not None and object_id is None:
+                self.add_error(
+                    "data_object_id", "Enter an object ID for this content type."
+                )
+        return cleaned
+
+
 @admin.register(GeoDataset)
 class GeoDatasetModelAdmin(PolicyAdminMixin, admin.ModelAdmin):
+    form = GeoDatasetAdminForm
     autocomplete_fields = ("region",)
     list_display = ("name", "model_name", "region")
     readonly_fields = ("relation_column_review",)

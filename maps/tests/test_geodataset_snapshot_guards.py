@@ -1,8 +1,12 @@
+from io import BytesIO
 from unittest.mock import MagicMock, patch
 
 from django.contrib.admin.sites import AdminSite
 from django.contrib.auth.models import User
+from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
+from django.core.files.storage import InMemoryStorage
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import transaction
 from django.db.models import ProtectedError
 from django.forms import modelform_factory
@@ -10,6 +14,7 @@ from django.http import QueryDict
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
+from PIL import Image
 
 from bibliography.models import Source
 from maps.admin import (
@@ -27,6 +32,7 @@ from maps.models import (
     GeoDatasetSource,
     Region,
 )
+from utils.object_management.models import ReviewAction
 
 
 def _create_succeeded_run(source):
@@ -613,6 +619,81 @@ class SnapshottedRuntimeAdminTestCase(SnapshottedDatasetFixturesMixin, TestCase)
         readonly = model_admin.get_readonly_fields(self.request, self.dataset)
         self.assertIn("model_name", readonly)
         self.assertIn("relation_column_review", readonly)
+
+    def test_owner_can_upload_preview_without_legacy_links(self):
+        self.dataset.owner = self.staff
+        self.dataset.description = "Imported points"
+        self.dataset.save()
+        self.dataset.sources.add(self.bibliography_source)
+        self.client.force_login(self.staff)
+        image = BytesIO()
+        Image.new("RGB", (16, 9)).save(image, format="WEBP")
+        with patch.object(
+            GeoDataset._meta.get_field("preview"), "storage", InMemoryStorage()
+        ):
+            response = self.client.post(
+                reverse("admin:maps_geodataset_change", args=[self.dataset.pk]),
+                {
+                    "name": self.dataset.name,
+                    "description": self.dataset.description,
+                    "region": self.region.pk,
+                    "sources": [self.bibliography_source.pk],
+                    "preview": SimpleUploadedFile(
+                        "trees.webp", image.getvalue(), content_type="image/webp"
+                    ),
+                    "runtime_configuration-TOTAL_FORMS": "1",
+                    "runtime_configuration-INITIAL_FORMS": "1",
+                    "runtime_configuration-0-id": self.runtime.pk,
+                    "column_policies-TOTAL_FORMS": "0",
+                    "column_policies-INITIAL_FORMS": "0",
+                    "_save": "Save",
+                },
+            )
+            self.assertEqual(response.status_code, 302)
+            self.dataset.refresh_from_db()
+            self.assertEqual(self.dataset.preview.read(), image.getvalue())
+        self.assertIsNone(self.dataset.data_content_type_id)
+        self.assertIsNone(self.dataset.data_object_id)
+        self.assertIsNone(self.dataset.map_configuration_id)
+        self.assertEqual(self.dataset.publication_status, GeoDataset.STATUS_PRIVATE)
+        self.assertEqual(self.dataset.external_snapshot, self.snapshot)
+        self.assertEqual(self.dataset.content_revision, 2)
+        edit = ReviewAction.objects.get(
+            content_type=ContentType.objects.get_for_model(GeoDataset),
+            object_id=self.dataset.pk,
+            action=ReviewAction.ACTION_EDITED,
+        )
+        self.assertEqual(edit.user, self.staff)
+        self.assertEqual(edit.changed_fields, ["preview"])
+
+    def test_local_relation_admin_rejects_incomplete_generic_links(self):
+        model_admin = GeoDatasetModelAdmin(GeoDataset, self.site)
+        collection = self.create_local_relation_dataset("Collection")
+        form_class = model_admin.get_form(self.request, collection, change=True)
+        content_type = ContentType.objects.get_for_model(Region)
+        for field, value, missing in (
+            ("data_content_type", content_type.pk, "data_object_id"),
+            ("data_object_id", self.region.pk, "data_content_type"),
+        ):
+            with self.subTest(field=field):
+                collection.refresh_from_db()
+                form = form_class(
+                    data={
+                        "name": collection.name,
+                        "region": self.region.pk,
+                        "sources": [self.bibliography_source.pk],
+                        field: value,
+                    },
+                    instance=collection,
+                )
+                self.assertEqual(set(form.errors), {missing})
+
+    def test_legacy_admin_still_requires_its_links(self):
+        model_admin = GeoDatasetModelAdmin(GeoDataset, self.site)
+        legacy = GeoDataset.objects.create(name="Legacy", region=self.region)
+        form = model_admin.get_form(self.request, legacy, change=True)(instance=legacy)
+        for field in ("data_content_type", "data_object_id", "map_configuration"):
+            self.assertTrue(form.fields[field].required)
 
     def test_dataset_admin_model_name_editable_for_plain(self):
         plain = self.create_local_relation_dataset(
