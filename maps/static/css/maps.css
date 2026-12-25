@@ -10,10 +10,24 @@
     container: coverage / inline-size;
 }
 
-/* Stack the scale above the attribution when the map is too narrow for both. */
 @container coverage (max-width: 360px) {
+    /* Stack the scale above the attribution when the map is too narrow for both. */
     .coverage-map .leaflet-bottom .leaflet-control-scale {
         margin-bottom: 2.5rem;
+    }
+
+    .coverage-popup .feature-popup th,
+    .coverage-popup .feature-popup td {
+        display: block;
+    }
+
+    .coverage-popup .feature-popup th {
+        border-bottom: 0;
+        padding-bottom: 0;
+    }
+
+    .coverage-popup .feature-popup td {
+        padding-top: 0;
     }
 }
 
@@ -132,6 +146,17 @@
 .feature-popup {
     max-height: 300px;
     overflow-y: auto;
+}
+
+/* Scroll only the details below the record selector when Leaflet limits height. */
+.coverage-record-details {
+    overflow: auto;
+    overflow-anchor: none;
+}
+
+.coverage-record-details .feature-popup {
+    max-height: none;
+    overflow: visible;
 }
 
 .feature-popup th,

@@ -56,23 +56,79 @@ function createPointCoverage(map, config, renderer) {
         showingGrid = true;
     }
 
-    async function showRecord(latlng, id) {
-        const popup = L.popup({maxWidth: 360}).setLatLng(latlng).setContent('Loading record…').openOn(map);
-        try {
-            const url = buildUrl(config.featuresLayerGeometriesUrl, {[config.featuresIdParam]: id});
-            const {features} = await fetchData(url);
-            popup.setContent(buildFeaturePopupContent(features[0], config.featuresPopupFields));
-        } catch {
-            popup.setContent('Could not load this record.');
+    function coveragePopup(latlng) {
+        const size = map.getSize();
+        // Reserve the left edge for zoom, the bottom for scale and attribution,
+        // and 48px on each axis for Leaflet's margins, wrapper and tip.
+        const left = 48, right = 16, top = 8, bottom = 60;
+        const maxWidth = Math.min(360, size.x - left - right - 48);
+        return L.popup({
+            className: 'coverage-popup',
+            minWidth: Math.min(180, maxWidth),
+            maxWidth,
+            maxHeight: Math.min(350, size.y - top - bottom - 48),
+            autoPanPaddingTopLeft: [left, top],
+            autoPanPaddingBottomRight: [right, bottom],
+        }).setLatLng(latlng);
+    }
+
+    function showRecords(latlng, ids) {
+        const content = document.createElement('div');
+        content.className = 'd-flex flex-column h-100';
+        const details = document.createElement('div');
+        details.className = 'coverage-record-details';
+        const popup = coveragePopup(latlng).setContent(content);
+        let selected;
+
+        async function showRecord(id) {
+            selected = id;
+            details.textContent = 'Loading record…';
+            try {
+                const url = buildUrl(config.featuresLayerGeometriesUrl, {[config.featuresIdParam]: id});
+                const {features} = await fetchData(url);
+                if (selected !== id) return;
+                details.replaceChildren(buildFeaturePopupContent(features[0], config.featuresPopupFields));
+            } catch {
+                if (selected !== id) return;
+                details.textContent = 'Could not load this record.';
+            }
+            popup.update();
+            details.scrollTop = 0;
         }
+
+        if (ids.length > 1) {
+            ids.sort((a, b) => a - b);
+            const picker = document.createElement('select');
+            picker.className = 'form-select form-select-sm mb-2 flex-shrink-0';
+            picker.setAttribute('aria-label', 'Records at this location');
+            ids.forEach((id, index) => {
+                const option = document.createElement('option');
+                option.value = String(id);
+                option.textContent = `Record ${index + 1} of ${ids.length}`;
+                picker.append(option);
+            });
+            picker.addEventListener('change', () => showRecord(picker.value));
+            content.append(picker);
+        }
+        content.append(details);
+        showRecord(String(ids[0]));
+        popup.openOn(map);
     }
 
     function drawPoints(points) {
+        const locations = new Map();
         for (const [lng, lat, id] of points) {
-            L.circleMarker([lat, lng], {
-                renderer, radius: 5, color: '#fff', weight: 1,
+            const key = `${lng},${lat}`;
+            if (!locations.has(key)) locations.set(key, {lat, lng, ids: []});
+            locations.get(key).ids.push(id);
+        }
+        for (const {lat, lng, ids} of locations.values()) {
+            const marker = L.circleMarker([lat, lng], {
+                renderer, radius: ids.length > 1 ? 7 : 5, color: '#fff', weight: 1,
                 fillColor: colors.mid, fillOpacity: 0.95, bubblingMouseEvents: false,
-            }).on('click', event => showRecord(event.latlng, id)).addTo(layer);
+            });
+            if (ids.length > 1) marker.bindTooltip(`${ids.length} records at this location`);
+            marker.on('click', event => showRecords(event.latlng, ids)).addTo(layer);
         }
         status.textContent = points.length
             ? `${points.length.toLocaleString()} ${points.length === 1 ? 'record' : 'records'} in this view`
@@ -134,7 +190,7 @@ function createPointCoverage(map, config, renderer) {
 
     function showGap(event) {
         if (showingGrid) {
-            L.popup().setLatLng(event.latlng).setContent('No records in this cell.').openOn(map);
+            coveragePopup(event.latlng).setContent('No records in this cell.').openOn(map);
         }
     }
 
