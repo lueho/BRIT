@@ -1,4 +1,5 @@
 {% extends "detail_with_options.html" %}
+{% load custom_tags %}
 {% load static %}
 {% load moderation_tags %}
 {% object_policy object as policy %}
@@ -98,17 +99,20 @@
         </p>
     {% endif %}
     {% if object.licence %}
-        <p class="card-text">
-            <strong>Licence:</strong>
-            <br>
-            <a href="{{ object.licence.url }}">{{ object.licence.name }}</a>
-        </p>
+        {% object_policy object.licence as licence_policy %}
+        {% if licence_policy.can_read %}
+            <p class="card-text">
+                <strong>Licence:</strong>
+                <br>
+                <a href="{% url 'licence-detail' object.licence.pk %}">{{ object.licence.name }}</a>
+            </p>
+        {% endif %}
     {% endif %}
     {% if object.attributions %}
         <p class="card-text">
             <strong>Attributions:</strong>
             <br>
-            {{ object.attributions }}
+            {{ object.attributions|citation_links|linebreaksbr }}
         </p>
     {% endif %}
     {% if object.url %}

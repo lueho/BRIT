@@ -44,7 +44,9 @@ def _region(code):
     )
 
 
-def _bibliography(item, owner):
+def _licence(item, owner):
+    if "rights_statement" in item:
+        return None
     licence = Licence.objects.filter(
         Q(owner=owner) | Q(publication_status="published"),
         reference_url=item["license_url"],
@@ -55,10 +57,24 @@ def _bibliography(item, owner):
         )
         licence.full_clean()
         licence.save()
+    return licence
+
+
+def _attribution(item, *, bibliography=False):
+    text = item["attribution"]
+    if bibliography:
+        text = item.get("bibliography_attribution", text)
+    if "rights_statement" in item:
+        text += f" — {item['rights_statement']} ({item['rights_url']})"
+    return text
+
+
+def _bibliography(item, owner):
+    licence = _licence(item, owner)
     url = item["metadata_url"]
     # A combined feed can credit multiple providers while the primary
     # bibliography entry credits only the publisher of that specific release.
-    attribution = item.get("bibliography_attribution", item["attribution"])
+    attribution = _attribution(item, bibliography=True)
     existing = Source.objects.filter(
         Q(owner=owner) | Q(publication_status="published"),
         type="dataset",
@@ -82,15 +98,16 @@ def _bibliography(item, owner):
     return reference
 
 
-def _credits(item):
+def _credits(item, *, separator=" — "):
     # A dataset can pass review while its bibliography entries remain private.
     # Copy only the public citation fields into the reviewable description.
-    references = [item, *item.get("additional_references", [])]
-    return "\n".join(
-        f"{ref['title']} — {ref['attribution']}, {ref['license']} "
-        f"({ref['license_url']}) — {ref['metadata_url']}"
-        for ref in references
-    )
+    lines = []
+    for ref in [item, *item.get("additional_references", [])]:
+        credit = _attribution(ref)
+        if "license" in ref:
+            credit += f"{separator}{ref['license']} ({ref['license_url']})"
+        lines.append(f"{ref['title']} — {credit} — {ref['metadata_url']}")
+    return "\n".join(lines)
 
 
 def _provider(item, owner):
@@ -101,16 +118,11 @@ def _provider(item, owner):
     expected = {
         "name": item["title"],
         "bibliography_source_id": references[0].pk,
-        **{
-            field: item[field]
-            for field in (
-                "connector_type",
-                "endpoint_url",
-                "feature_type",
-                "attribution",
-                "license_url",
-            )
-        },
+        "connector_type": item["connector_type"],
+        "endpoint_url": item["endpoint_url"],
+        "feature_type": item["feature_type"],
+        "attribution": _attribution(item),
+        "license_url": item.get("license_url", ""),
     }
     source = (
         GeoDatasetSource.objects.select_for_update().filter(slug=item["slug"]).first()
@@ -144,10 +156,41 @@ def _existing(cursor, relation, owner, count):
     return config.dataset
 
 
-def _register(manifest, owner, region, name, description, relation, references):
+def _display_attribution(items):
+    notices = (
+        ref["display_attribution"]
+        for item in items
+        for ref in [item, *item.get("additional_references", [])]
+        if ref.get("display_attribution")
+    )
+    return "\n".join(dict.fromkeys(notices))
+
+
+def _verify_credits(dataset, references, items):
+    # A previous registration may have been edited independently of its run.
+    # Never propagate missing or unrelated references to another collection.
+    actual_sources = set(dataset.sources.values_list("pk", flat=True))
+    description = (dataset.description or "").replace("\r\n", "\n")
+    display = dataset.display_attribution.replace("\r\n", "\n")
+    # The original 1.0 importer separated the attribution and licence with a comma.
+    missing_credit = any(
+        _credits(item) not in description
+        and _credits(item, separator=", ") not in description
+        for item in items
+    )
+    if (
+        missing_credit
+        or actual_sources != {ref.pk for ref in references}
+        or display != _display_attribution(items)
+    ):
+        raise CommandError(f"Source credits have changed for dataset #{dataset.pk}.")
+
+
+def _register(manifest, owner, region, name, description, relation, references, items):
     dataset = GeoDataset(
         name=name,
         description=description,
+        display_attribution=_display_attribution(items),
         region=region,
         owner=owner,
         publication_status=GeoDataset.STATUS_PRIVATE,
@@ -197,13 +240,15 @@ def _collection(cursor, manifest, owner, datasets, relations):
     sources = manifest["sources"]
     members = [(relations[k], sources[k]["counts"]["accepted"]) for k in keys]
     name = relation_name("collection", [collection, members])
-    existing = _existing(cursor, name, owner, sum(count for _, count in members))
-    if existing:
-        return existing
-    create_collection_view(cursor, name, manifest["columns"], members)
+    items = [sources[key] for key in keys]
     references = Source.objects.filter(
         geodatasets__in=[datasets[k] for k in keys]
     ).distinct()
+    existing = _existing(cursor, name, owner, sum(count for _, count in members))
+    if existing:
+        _verify_credits(existing, references, items)
+        return existing
+    create_collection_view(cursor, name, manifest["columns"], members)
     description = [collection["description"]]
     for key in keys:
         item = sources[key]
@@ -220,6 +265,7 @@ def _collection(cursor, manifest, owner, datasets, relations):
         "\n\n".join(description),
         name,
         references,
+        items,
     )
 
 
@@ -285,9 +331,11 @@ class Command(BaseCommand):
                     run = existing.external_snapshot.import_run
                     if (
                         run.source_id != provider.pk
+                        or run.bibliography_source_id != provider.bibliography_source_id
                         or run.extraction_specification != specification
                     ):
                         raise CommandError(f"Snapshot provenance mismatch for {key}.")
+                    _verify_credits(existing, references, [item])
                     datasets[key] = existing
                     continue
                 region = _region(item["region"])
@@ -320,6 +368,7 @@ class Command(BaseCommand):
                             f"{item['selection']}\n{_credits(item)}",
                             relations[key],
                             references,
+                            [item],
                         )
                         run.status = GeoDatasetImportRun.Status.SUCCEEDED
                         run.finished_at = timezone.now()

@@ -1,4 +1,5 @@
 {% extends "detail_with_options.html" %}
+{% load custom_tags %}
 {% load static %}
 {% load leaflet_tags %}
 {% block style_sheets %}
@@ -53,7 +54,11 @@
 
 {% block detail_body %}
   {% if object.description %}
-    <p class="card-text text-break">{{ object.description|urlize|linebreaksbr }}</p>
+    {% if object.get_credits_url %}<h5 id="sources-and-reuse" class="brit-scroll-target">Sources and reuse</h5>{% endif %}
+    {% if object.display_attribution %}
+      <p class="card-text text-break">{{ object.display_attribution|linebreaksbr }}</p>
+    {% endif %}
+    <p class="card-text text-break">{{ object.description|citation_links|linebreaksbr }}</p>
   {% endif %}
   {% if object.region %}
     <p class="card-text">

@@ -9,7 +9,7 @@ from django.db.models import ProtectedError
 from django.test import RequestFactory, TestCase
 from django.utils import timezone
 
-from bibliography.models import Source
+from bibliography.models import Licence, Source
 from maps.admin import (
     GeoDatasetImportRunAdmin,
     GeoDatasetSnapshotAdmin,
@@ -87,6 +87,33 @@ class GeoDatasetSourceTestCase(TestCase):
         with self.assertRaises(ValidationError) as ctx:
             source.full_clean()
         self.assertIn("endpoint_url", ctx.exception.error_dict)
+
+    def test_licensed_bibliography_requires_provider_licence_url(self):
+        licence = Licence.objects.create(
+            name="CC BY", reference_url="https://example.org/by"
+        )
+        bibliography = Source.objects.create(title="Licensed dataset", licence=licence)
+        source = self.make_source(bibliography_source=bibliography, license_url="")
+        with self.assertRaises(ValidationError) as ctx:
+            source.full_clean()
+        self.assertIn("license_url", ctx.exception.error_dict)
+
+    def test_reference_without_a_licence_allows_blank_or_legacy_provider_url(self):
+        for url in ("", "https://example.org/provider-terms"):
+            with self.subTest(url=url):
+                self.make_source(license_url=url).full_clean()
+
+    def test_bibliography_and_provider_licence_urls_must_agree(self):
+        licence = Licence.objects.create(
+            name="CC BY", reference_url="https://example.org/by"
+        )
+        bibliography = Source.objects.create(title="Licensed dataset", licence=licence)
+        source = self.make_source(bibliography_source=bibliography)
+        with self.assertRaises(ValidationError) as ctx:
+            source.full_clean()
+        self.assertIn("license_url", ctx.exception.error_dict)
+        source.license_url = licence.reference_url
+        source.full_clean()
 
     def test_slug_must_be_unique(self):
         self.make_source().save()

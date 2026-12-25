@@ -1039,10 +1039,13 @@ class GeoDataSetRuntimeFeatureGeoJSONView(
             return rejection_response
 
         data_version = adapter.get_data_version(query_params=request.GET, pk=feature_id)
+        credits = self.get_dataset().get_credits_url()
+        credits_url = request.build_absolute_uri(credits) if credits else None
         response = StreamingHttpResponse(
             adapter.stream_geojson_feature_collection(
                 query_params=request.GET,
                 pk=feature_id,
+                credits_url=credits_url,
             ),
             content_type="application/geo+json",
         )
@@ -1052,6 +1055,9 @@ class GeoDataSetRuntimeFeatureGeoJSONView(
         response["Access-Control-Expose-Headers"] = (
             "X-Total-Count, X-Cache-Status, X-Data-Version"
         )
+        if credits_url:
+            response["Link"] = f'<{credits_url}>; rel="describedby"'
+            response["Access-Control-Expose-Headers"] += ", Link"
         return response
 
 

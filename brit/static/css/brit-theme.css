@@ -7786,6 +7786,10 @@ input[type=radio]:focus {
   --brit-sticky-offset: calc(var(--brit-topnav-height) + var(--brit-breadcrumb-rail-height) + 1rem);
 }
 
+.brit-scroll-target {
+  scroll-margin-top: var(--brit-sticky-offset);
+}
+
 .page-breadcrumb-rail {
   position: sticky;
   top: var(--brit-topnav-height);

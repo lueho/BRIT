@@ -64,14 +64,34 @@ def _validate_columns(columns, label):
         raise CommandError("The label field must be a visible column.")
 
 
-def _validate_reference(reference):
-    _require_text(
-        reference, "title", "attribution", "metadata_url", "license", "license_url"
-    )
+def _validate_reference(reference, schema_version):
+    _require_text(reference, "title", "attribution", "metadata_url")
     if "bibliography_attribution" in reference:
         _require_text(reference, "bibliography_attribution")
+    if "display_attribution" in reference:
+        _require_text(reference, "display_attribution")
+        if (
+            schema_version == "1.0"
+            or reference["display_attribution"] not in reference["attribution"]
+        ):
+            raise CommandError(
+                "Include the display attribution in the version 1.1 credit."
+            )
     validate_url(reference["metadata_url"])
-    validate_url(reference["license_url"])
+    if "rights_statement" in reference or "rights_url" in reference:
+        if (
+            schema_version == "1.0"
+            or "license" in reference
+            or "license_url" in reference
+        ):
+            raise CommandError(
+                "Use either a licence or a version 1.1 rights statement."
+            )
+        _require_text(reference, "rights_statement", "rights_url")
+        validate_url(reference["rights_url"])
+    else:
+        _require_text(reference, "license", "license_url")
+        validate_url(reference["license_url"])
 
 
 def _validate_captures(key, source):
@@ -98,7 +118,7 @@ def _validate_captures(key, source):
         raise CommandError(f"{key}: missing local capture.")
 
 
-def _validate_source(key, source):
+def _validate_source(key, source, schema_version):
     if key == "collection" or not re.fullmatch("[a-z0-9][a-z0-9_-]{0,49}", key):
         raise CommandError("Invalid point source key.")
     _require_text(
@@ -120,7 +140,7 @@ def _validate_source(key, source):
     if not isinstance(additional, list):
         raise CommandError(f"{key}: expected a list of additional references.")
     for reference in [source, *additional]:
-        _validate_reference(reference)
+        _validate_reference(reference, schema_version)
     _validate_captures(key, source)
     counts = source["counts"]
     if (
@@ -135,14 +155,14 @@ def _validate_source(key, source):
 def read_bundle(directory):
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     _require_text(manifest, "name", "label_field")
-    if manifest["schema_version"] != "1.0" or manifest["epsg"] != 4326:
-        raise CommandError("Expected a version 1.0 point bundle in EPSG:4326.")
+    if manifest["schema_version"] not in ("1.0", "1.1") or manifest["epsg"] != 4326:
+        raise CommandError("Expected a version 1.0 or 1.1 point bundle in EPSG:4326.")
     _validate_columns(manifest["columns"], manifest["label_field"])
     sources = manifest["sources"]
     if not sources or not isinstance(sources, dict):
         raise CommandError("Empty point bundle.")
     for key, source in sources.items():
-        _validate_source(key, source)
+        _validate_source(key, source, manifest["schema_version"])
         with (directory / f"{key}.csv.gz").open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != source["sha256"]:
                 raise CommandError(f"{key}: file checksum mismatch.")

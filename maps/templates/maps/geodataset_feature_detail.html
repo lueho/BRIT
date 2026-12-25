@@ -47,7 +47,10 @@
   <div class="card-img-top map-container">{% leaflet_map "main" %}</div>
 {% endblock detail_top_image %}
 {% block detail_body %}
-  <p class="text-muted small mb-3">Feature from {{ dataset.name }}</p>
+  <p class="text-muted mb-3">
+    <small>Feature from {{ dataset.name }}</small>
+    {% include "maps/partials/geodataset_credits_link.html" %}
+  </p>
   <div class="table-responsive">
     <table class="table modern-table">
       <tbody>

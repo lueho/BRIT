@@ -1340,6 +1340,12 @@ class GeoDataset(NamedUserCreatedObject):
         ).prefetch_related("sources", "column_policies")
 
     preview = models.ImageField(upload_to="maps_geodataset/", default="generic_map.png")
+    display_attribution = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Short source notices required next to the data display.",
+    )
     publish = models.BooleanField(default=False)
     region = models.ForeignKey(
         Region, on_delete=models.CASCADE, null=False, related_name="geodatasets"
@@ -1393,6 +1399,15 @@ class GeoDataset(NamedUserCreatedObject):
             return self.runtime_configuration
         except ObjectDoesNotExist:
             return None
+
+    def get_credits_url(self):
+        """Link to reviewed public citation text, even for private source records."""
+        from .point_import import SCHEMA
+
+        runtime = self.get_runtime_configuration()
+        if self.description and runtime and runtime.schema_name == SCHEMA:
+            return f"{self.get_absolute_url()}#sources-and-reuse"
+        return None
 
     def get_runtime_model_name(self):
         runtime_configuration = self.get_runtime_configuration()
@@ -1624,13 +1639,35 @@ class GeoDatasetSource(models.Model):
         Source, on_delete=models.PROTECT, related_name="geodataset_sources"
     )
     attribution = models.TextField()
-    license_url = models.URLField(max_length=2048)
+    license_url = models.URLField(max_length=2048, blank=True)
     is_enabled = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ["name", "pk"]
+
+    def clean(self):
+        super().clean()
+        source = (
+            Source.objects.filter(pk=self.bibliography_source_id)
+            .values("licence_id", "licence__reference_url")
+            .first()
+        )
+        if source and source["licence_id"] is None:
+            return
+        if not self.license_url:
+            raise ValidationError(
+                {"license_url": "A licensed source needs a licence URL."}
+            )
+        if (
+            source
+            and source["licence__reference_url"]
+            and (self.license_url != source["licence__reference_url"])
+        ):
+            raise ValidationError(
+                {"license_url": "Use the licence URL from the bibliography source."}
+            )
 
     def __str__(self):
         return self.name
