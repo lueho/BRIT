@@ -350,6 +350,13 @@ class GeoDataSetRepresentationViewsTestCase(ViewWithPermissionsTestCase):
         self.assertContains(response, self.dataset.name)
         self.assertContains(
             response,
+            f'<img class="card-img-top geodataset-gallery-image h-auto" '
+            f'src="{self.dataset.preview.url}" alt="{self.dataset.name} preview" '
+            'width="800" height="450">',
+            html=True,
+        )
+        self.assertContains(
+            response,
             reverse("geodataset-map", kwargs={"pk": self.dataset.pk}),
         )
         self.assertContains(
@@ -414,6 +421,13 @@ class GeoDataSetRepresentationViewsTestCase(ViewWithPermissionsTestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Edit metadata")
+        self.assertRegex(
+            response.content.decode(),
+            r'<div class="card-header [^"]*">\s*<div class="[^"]*\bflex-wrap\b[^"]*">',
+        )
+        self.assertContains(
+            response, "mw-100 justify-content-center justify-content-sm-end"
+        )
 
     def test_maps_list_alias_points_to_gallery_representation(self):
         response = self.client.get(reverse("maps_list"), {"scope": "published"})
