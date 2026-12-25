@@ -992,6 +992,18 @@ class BreadcrumbRailGlobalStylingAssetTests(SimpleTestCase):
         self.assertNotIn("margin-top", match.group(1))
 
 
+class MapCardAssetTests(SimpleTestCase):
+    def test_narrow_map_cards_reserve_space_for_basemap_attribution(self):
+        css = (Path(settings.BASE_DIR) / "brit/static/css/brit-theme.css").read_text(
+            encoding="utf-8"
+        )
+        narrow_map = css.partition("@container card-map (max-width: 360px)")[2]
+        self.assertRegex(
+            narrow_map.partition("}")[0],
+            r"\.leaflet-control-scale\s*\{[^}]*margin-bottom: 2\.5rem",
+        )
+
+
 class ReviewPanelAssetTests(SimpleTestCase):
     def test_review_panel_spacing_and_action_colors(self):
         import re
