@@ -130,7 +130,7 @@ class RevisionMigrationGraphTests(SimpleTestCase):
     """
 
     EXPECTED_LEAVES = {
-        "maps": ("maps", "0027_geodataset_source_connector_types"),
+        "maps": ("maps", "0028_geodataset_reuse_credits"),
         "materials": (
             "materials",
             "0037_componentmeasurement_excluded_from_normalization",

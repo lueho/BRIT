@@ -1,0 +1,6 @@
+{% with credits=dataset.get_credits_url %}
+  {% if dataset.display_attribution %}
+    <span class="small text-break">{{ dataset.display_attribution|linebreaksbr }}</span>
+  {% endif %}
+  {% if credits %}<a class="small" href="{{ credits }}">Sources and reuse</a>{% endif %}
+{% endwith %}

@@ -783,6 +783,40 @@ class SourceCRUDViewsTestCase(
         )
 
 
+class SourceReuseCreditTests(TestCase):
+    @mute_signals(post_save)
+    def test_detail_and_modal_link_credits_and_respect_licence_visibility(self):
+        owner = User.objects.create_user(username="source-owner")
+        licence = Licence.objects.create(
+            name="Private licence",
+            owner=owner,
+            reference_url="https://example.org/terms",
+        )
+        source = Source.objects.create(
+            title="Inventory",
+            owner=owner,
+            publication_status="published",
+            attributions="City (https://example.org/credit). Changes by <BRIT>.",
+            licence=licence,
+        )
+        licence_url = reverse("licence-detail", args=[licence.pk])
+        for route in ("source-detail", "source-detail-modal"):
+            self.client.logout()
+            url = reverse(route, args=[source.pk])
+            response = self.client.get(url)
+            self.assertNotContains(response, licence.name)
+            self.assertNotContains(response, licence_url)
+            self.assertContains(response, 'href="https://example.org/credit"')
+            self.assertContains(response, "</a>). Changes by &lt;BRIT&gt;.")
+            self.client.force_login(owner)
+            response = self.client.get(url)
+            self.assertContains(response, licence.name)
+            self.assertContains(response, licence_url)
+            self.assertContains(
+                self.client.get(licence_url), f'href="{licence.reference_url}"'
+            )
+
+
 class SourceSubmitForReviewWarningTestCase(TestCase):
     def setUp(self):
         self.owner = User.objects.create_user(username="source-submit-owner")

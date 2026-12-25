@@ -1,4 +1,5 @@
 {% extends "modal_base.html" %}
+{% load custom_tags %}
 {% load moderation_tags %}
 {% block modal_title %}{{ object.citation_key }}{% endblock %}
 {% block modal_body %}
@@ -93,7 +94,7 @@
         <p>
             <strong>Attributions:</strong>
             <br>
-            {{ object_data.attributions }}
+            {{ object_data.attributions|citation_links|linebreaksbr }}
         </p>
     {% endif %}
     {% if 'url' in object_data and object_data.url %}

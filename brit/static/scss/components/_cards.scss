@@ -27,6 +27,18 @@
   }
 }
 
+.card-img-top .leaflet-container,
+.map-card-body .leaflet-container {
+  container: card-map / inline-size;
+}
+
+@container card-map (max-width: 360px) {
+  // Stack the scale above the basemap credit on narrow maps.
+  .leaflet-container .leaflet-bottom .leaflet-control-scale {
+    margin-bottom: 2.5rem;
+  }
+}
+
 .detail-layout-card {
   isolation: isolate;
 

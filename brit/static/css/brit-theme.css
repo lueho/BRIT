@@ -7575,6 +7575,16 @@ body {
   background-color: rgba(248, 249, 250, 0.7);
 }
 
+.card-img-top .leaflet-container,
+.map-card-body .leaflet-container {
+  container: card-map/inline-size;
+}
+
+@container card-map (max-width: 360px) {
+  .leaflet-container .leaflet-bottom .leaflet-control-scale {
+    margin-bottom: 2.5rem;
+  }
+}
 .detail-layout-card {
   isolation: isolate;
 }
@@ -7784,6 +7794,10 @@ input[type=radio]:focus {
   --brit-topnav-height: 56px;
   --brit-breadcrumb-rail-height: 3rem;
   --brit-sticky-offset: calc(var(--brit-topnav-height) + var(--brit-breadcrumb-rail-height) + 1rem);
+}
+
+.brit-scroll-target {
+  scroll-margin-top: var(--brit-sticky-offset);
 }
 
 .page-breadcrumb-rail {

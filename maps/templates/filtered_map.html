@@ -59,6 +59,9 @@
                                 {% endblock map_card_header_actions %}
                             </div>
                         </div>
+                        {% if dataset %}
+                            {% include "maps/partials/geodataset_credits_link.html" %}
+                        {% endif %}
                     </div>
                     <div class="card-body map-card-body map-height p-0">
                         {% if not map_config.coverageUrl %}
