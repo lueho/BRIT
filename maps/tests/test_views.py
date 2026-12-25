@@ -350,6 +350,13 @@ class GeoDataSetRepresentationViewsTestCase(ViewWithPermissionsTestCase):
         self.assertContains(response, self.dataset.name)
         self.assertContains(
             response,
+            f'<img class="card-img-top geodataset-gallery-image h-auto" '
+            f'src="{self.dataset.preview.url}" alt="{self.dataset.name} preview" '
+            'width="800" height="450">',
+            html=True,
+        )
+        self.assertContains(
+            response,
             reverse("geodataset-map", kwargs={"pk": self.dataset.pk}),
         )
         self.assertContains(

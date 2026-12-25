@@ -22,20 +22,20 @@
 {% block list_table %}
     <div class="row g-3">
         {% for object in object_list %}
-            <div class="col-12 col-md-6 col-xl-4">
+            <div class="col-12 col-lg-6 col-xxl-4">
                 <div class="card h-100 border-0 shadow-sm">
                     <a href="{% detail_or_review_url object use_back=True %}"
                        class="text-decoration-none text-body">
-                        <img class="card-img-top geodataset-gallery-image"
+                        <img class="card-img-top geodataset-gallery-image h-auto"
                              src="{{ object.preview.url }}"
                              alt="{{ object.name }} preview"
                              width="800"
                              height="450">
                     </a>
                     <div class="card-body d-flex flex-column">
-                        <div class="d-flex align-items-start justify-content-between gap-2 mb-2">
+                        <div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-2">
                             <div>
-                                <h6 class="mb-1">
+                                <h6 class="mb-1 text-break">
                                     <a href="{% detail_or_review_url object use_back=True %}"
                                        class="text-decoration-none text-body">{{ object.name }}</a>
                                 </h6>
@@ -54,7 +54,7 @@
                         <p class="card-text small text-muted mb-3">
                             {{ object.description|default:"Open this dataset to explore the underlying geodata and map configuration."|truncatewords:24 }}
                         </p>
-                        <div class="mt-auto d-flex align-items-center justify-content-between gap-2">
+                        <div class="mt-auto d-flex flex-wrap align-items-center gap-2">
                             <a class="btn btn-sm btn-outline-primary"
                                href="{% detail_or_review_url object use_back=True %}">Open dataset</a>
                             <a class="btn btn-sm btn-outline-secondary"
