@@ -78,6 +78,7 @@ function createPointCoverage(map, config, renderer) {
         const details = document.createElement('div');
         details.className = 'coverage-record-details';
         const popup = coveragePopup(latlng).setContent(content);
+        const picker = ids.length > 1 ? document.createElement('select') : null;
         let selected;
 
         async function showRecord(id) {
@@ -92,13 +93,15 @@ function createPointCoverage(map, config, renderer) {
                 if (selected !== id) return;
                 details.textContent = 'Could not load this record.';
             }
+            // Leaflet detaches the popup content while resizing it.
+            const restoreFocus = picker && document.activeElement === picker;
             popup.update();
             details.scrollTop = 0;
+            if (restoreFocus) picker.focus({preventScroll: true});
         }
 
-        if (ids.length > 1) {
+        if (picker) {
             ids.sort((a, b) => a - b);
-            const picker = document.createElement('select');
             picker.className = 'form-select form-select-sm mb-2 flex-shrink-0';
             picker.setAttribute('aria-label', 'Records at this location');
             ids.forEach((id, index) => {

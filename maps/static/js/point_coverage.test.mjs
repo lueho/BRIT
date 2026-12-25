@@ -55,12 +55,16 @@ test("a late viewport response cannot replace coverage after filtering", async (
 
 test("shared locations offer each record once and ignore stale record responses", async () => {
     const elements = {"coverage-status": {}, "coverage-legend": {}};
+    const document = {getElementById: id => elements[id], createElement: element};
     const markers = [];
     const popup = {
         setLatLng() { return this; },
         setContent(content) { this.content = content; return this; },
         openOn() { return this; },
-        update() {},
+        update() {
+            // Leaflet removes and reinserts popup content to measure it.
+            if (this.content.children.includes(document.activeElement)) document.activeElement = null;
+        },
     };
     function element(tagName) {
         return {
@@ -69,13 +73,14 @@ test("shared locations offer each record once and ignore stale record responses"
             replaceChildren(...items) { this.children = items; },
             addEventListener(type, handler) { this[type] = handler; },
             setAttribute(name, value) { this[name] = value; },
+            focus(options) { document.activeElement = this; this.focusOptions = options; },
         };
     }
     const requests = new Map();
     const context = vm.createContext({
         AbortController, URL,
         window: {location: {origin: "https://example.com"}},
-        document: {getElementById: id => elements[id], createElement: element},
+        document,
         getComputedStyle: () => ({getPropertyValue: () => "#123456"}),
         L: {
             layerGroup: () => ({addTo() { return this; }, clearLayers() {}}),
@@ -126,6 +131,7 @@ test("shared locations offer each record once and ignore stale record responses"
     assert.deepEqual(picker.children.map(item => item.value), ["1", "2"]);
     assert.ok(requests.has("1"));
     details.scrollTop = 125;
+    picker.focus();
     picker.value = "2";
     picker.change();
     requests.get("2")({features: [{id: 2}]});
@@ -134,6 +140,16 @@ test("shared locations offer each record once and ignore stale record responses"
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(details.children, [2]);
     assert.equal(details.scrollTop, 0);
+    assert.equal(document.activeElement, picker);
+    assert.equal(picker.focusOptions.preventScroll, true);
+
+    picker.value = "1";
+    picker.change();
+    const otherControl = element("button");
+    otherControl.focus();
+    requests.get("1")({features: [{id: 1}]});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(document.activeElement, otherControl);
 
     markers[1].click({latlng: [53, 9.01]});
     requests.get("3")({features: [{id: 3}]});
