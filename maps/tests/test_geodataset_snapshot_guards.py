@@ -30,6 +30,7 @@ from maps.models import (
     GeoDatasetRuntimeConfiguration,
     GeoDatasetSnapshot,
     GeoDatasetSource,
+    MapConfiguration,
     Region,
 )
 from utils.object_management.models import ReviewAction
@@ -695,6 +696,38 @@ class SnapshottedRuntimeAdminTestCase(SnapshottedDatasetFixturesMixin, TestCase)
         for field in ("data_content_type", "data_object_id", "map_configuration"):
             self.assertTrue(form.fields[field].required)
 
+    def test_collection_cannot_lose_local_runtime_without_legacy_links(self):
+        self.client.force_login(self.staff)
+        for change in ("delete", "legacy_model", "django_model"):
+            with self.subTest(change=change):
+                collection = self.create_local_relation_dataset(f"Collection {change}")
+                collection.owner = self.staff
+                collection.save()
+                collection.sources.add(self.bibliography_source)
+                runtime = collection.runtime_configuration
+                data = {
+                    "name": collection.name,
+                    "region": self.region.pk,
+                    "sources": [self.bibliography_source.pk],
+                    "runtime_configuration-TOTAL_FORMS": "1",
+                    "runtime_configuration-INITIAL_FORMS": "1",
+                    "runtime_configuration-0-id": runtime.pk,
+                    "runtime_configuration-0-backend_type": change,
+                    "column_policies-TOTAL_FORMS": "0",
+                    "column_policies-INITIAL_FORMS": "0",
+                    "_save": "Save",
+                }
+                if change == "delete":
+                    data["runtime_configuration-0-DELETE"] = "on"
+                    data["runtime_configuration-0-backend_type"] = "local_relation"
+                response = self.client.post(
+                    reverse("admin:maps_geodataset_change", args=[collection.pk]), data
+                )
+                self.assertContains(response, "Provide the legacy dataset links")
+                runtime.refresh_from_db()
+                self.assertEqual(runtime.backend_type, "local_relation")
+                self.assertEqual(runtime.relation_name, "issue85_features")
+
     def test_dataset_admin_model_name_editable_for_plain(self):
         plain = self.create_local_relation_dataset(
             "Admin plain dataset", relation_name="admin_plain_dataset"
@@ -742,6 +775,10 @@ class SnapshottedRuntimeAdminTestCase(SnapshottedDatasetFixturesMixin, TestCase)
         plain = self.create_local_relation_dataset(
             "Inline deletable", relation_name="inline_deletable"
         )
+        plain.data_content_type = ContentType.objects.get_for_model(Region)
+        plain.data_object_id = self.region.pk
+        plain.map_configuration = MapConfiguration.objects.create(name="Legacy map")
+        plain.save()
         runtime = plain.runtime_configuration
         inline = GeoDatasetRuntimeConfigurationInline(GeoDataset, self.site)
         formset_class = inline.get_formset(self.request, plain)

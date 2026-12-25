@@ -34,8 +34,32 @@ from .models import (
 from .runtime_adapters import get_dataset_runtime_adapter
 
 
+class GeoDatasetRuntimeInlineFormSet(forms.BaseInlineFormSet):
+    def clean(self):
+        super().clean()
+        # The parent form can allow blank links based on the stored runtime.
+        # Check the submitted inline before dropping that runtime.
+        dataset = self.instance
+        if None not in (
+            dataset.data_content_type_id,
+            dataset.data_object_id,
+            dataset.map_configuration_id,
+        ):
+            return
+        for form in self.initial_forms:
+            if form.cleaned_data.get("DELETE") or (
+                "backend_type" in form.changed_data
+                and form.instance.backend_type != "local_relation"
+            ):
+                raise ValidationError(
+                    "Provide the legacy dataset links (content type, object ID and "
+                    "map configuration) before removing or switching the local relation."
+                )
+
+
 class GeoDatasetRuntimeConfigurationInline(PolicyOwnedInlineMixin, admin.StackedInline):
     model = GeoDatasetRuntimeConfiguration
+    formset = GeoDatasetRuntimeInlineFormSet
     extra = 0
     max_num = 1
     policy_administrator_only = True
