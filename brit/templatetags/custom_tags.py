@@ -3,8 +3,27 @@ from decimal import Decimal, InvalidOperation
 from django import template
 from django.apps import apps
 from django.template.defaultfilters import floatformat
+from django.utils.html import Urlizer
+from django.utils.safestring import mark_safe
 
 register = template.Library()
+
+
+class _CitationUrlizer(Urlizer):
+    def trim_punctuation(self, word):
+        # Django 6.0 can discard the period after a parenthesized URL.
+        # Retain the publisher's exact punctuation outside the link.
+        lead, middle, _ = super().trim_punctuation(word)
+        return lead, middle, word[len(lead) + len(middle) :]
+
+
+_citation_urlizer = _CitationUrlizer()
+
+
+@register.filter
+def citation_links(value):
+    """Link URLs in plain-text attributions and escape the author's markup."""
+    return mark_safe(_citation_urlizer(value, nofollow=True, autoescape=True))
 
 
 @register.simple_tag

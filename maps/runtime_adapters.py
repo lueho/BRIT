@@ -439,7 +439,9 @@ class LocalRelationDatasetRuntimeAdapter:
             ],
         }
 
-    def stream_geojson_feature_collection(self, query_params=None, pk=None):
+    def stream_geojson_feature_collection(
+        self, query_params=None, pk=None, *, credits_url=None
+    ):
         yield '{"type":"FeatureCollection","features":['
         first = True
         for record in self._iter_records(
@@ -460,7 +462,13 @@ class LocalRelationDatasetRuntimeAdapter:
                 },
                 cls=DjangoJSONEncoder,
             )
-        yield "]}"
+        yield "]"
+        # Keep citation information with saved GeoJSON, even without HTTP headers.
+        if credits_url:
+            yield ',"credits":' + json.dumps(credits_url)
+        if self.dataset.display_attribution:
+            yield ',"attribution":' + json.dumps(self.dataset.display_attribution)
+        yield "}"
 
     def _fetch_records(
         self, query_params=None, pk=None, include_geometry=False, limit=None

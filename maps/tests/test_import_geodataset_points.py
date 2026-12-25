@@ -15,7 +15,7 @@ from django.db import DatabaseError, connection, transaction
 from django.test import TestCase
 from django.urls import reverse
 
-from bibliography.models import Source
+from bibliography.models import Licence, Source
 from maps.models import (
     GeoDataset,
     GeoDatasetImportRun,
@@ -168,6 +168,19 @@ class ImportGeoDatasetPointsTests(TestCase):
 
     def test_published_collection_credits_each_capture_even_with_private_sources(self):
         self.add_source("second")
+        self.manifest["schema_version"] = "1.1"
+        notice = "© Survey office, data changed"
+        for item in self.manifest["sources"].values():
+            item["additional_references"] = [
+                {
+                    "title": "Road survey",
+                    "metadata_url": "https://example.org/roads",
+                    "attribution": notice,
+                    "display_attribution": notice,
+                    "license": item["license"],
+                    "license_url": item["license_url"],
+                }
+            ]
         self.manifest["sources"]["first"]["version"] = "2020"
         self.manifest["collection"] = {
             "name": "Combined",
@@ -177,6 +190,9 @@ class ImportGeoDatasetPointsTests(TestCase):
         }
         self.run_import()
         collection = GeoDataset.objects.get(name="Combined")
+        self.assertEqual(
+            GeoDataset.objects.filter(display_attribution=notice).count(), 3
+        )
         reviewer = get_user_model().objects.create_superuser(username="reviewer")
         perform_transition(self.owner, collection, "submit")
         collection.refresh_from_db()
@@ -191,6 +207,29 @@ class ImportGeoDatasetPointsTests(TestCase):
         self.assertContains(response, "2020")
         map_url = collection.get_map_url()
         public_map = self.client.get(map_url)
+        credits = collection.get_absolute_url() + "#sources-and-reuse"
+        self.assertContains(response, 'id="sources-and-reuse"')
+        for page in (
+            public_map,
+            self.client.get(reverse("geodataset-gallery"), {"name": collection.name}),
+            self.client.get(reverse("geodataset-table", args=[collection.pk])),
+            self.client.get(
+                reverse("geodataset-feature-detail", args=[collection.pk, 1])
+            ),
+        ):
+            self.assertContains(page, f'href="{credits}"')
+            self.assertContains(page, notice)
+        stream = self.client.get(
+            reverse("geodataset-features-geojson", args=[collection.pk])
+        )
+        self.assertEqual(
+            stream["Link"], f'<http://testserver{credits}>; rel="describedby"'
+        )
+        self.assertIn("Link", stream["Access-Control-Expose-Headers"])
+        data = json.loads(b"".join(stream.streaming_content))
+        self.assertEqual(len(data["features"]), 2)
+        self.assertEqual(data["attribution"], notice)
+        self.assertEqual(data["credits"], f"http://testserver{credits}")
         self.client.force_login(self.owner)
         owner_map = self.client.get(map_url)
         for source in collection.sources.all():
@@ -267,6 +306,72 @@ class ImportGeoDatasetPointsTests(TestCase):
         self.assertEqual(Source.objects.count(), 2)
         self.assertIn("Port inventory — Port", latest.snapshot.dataset.description)
         self.assertEqual(latest.snapshot.dataset.sources.count(), 2)
+
+    def test_rights_statements_are_credited_without_creating_licences(self):
+        self.manifest["schema_version"] = "1.1"
+        first = self.manifest["sources"]["first"]
+        del first["license"], first["license_url"]
+        first.update(
+            rights_statement="Statutory basis under review",
+            rights_url="https://example.org/statute",
+        )
+        first["additional_references"] = [
+            {
+                "title": "Road network",
+                "attribution": "Road authority",
+                "metadata_url": "https://example.org/roads",
+                "rights_statement": "No conditions apply",
+                "rights_url": "https://example.org/conditions",
+            }
+        ]
+        self.run_import()
+        self.run_import()
+        dataset = GeoDataset.objects.get()
+        self.assertEqual(dataset.sources.count(), 2)
+        provider = GeoDatasetSource.objects.get()
+        self.assertEqual(provider.license_url, "")
+        self.assertIn(first["rights_statement"], provider.attribution)
+        self.assertIn(first["rights_url"], provider.attribution)
+        for ref in [first, *first["additional_references"]]:
+            source = dataset.sources.get(url=ref["metadata_url"])
+            self.assertIsNone(source.licence_id)
+            self.assertFalse(
+                Licence.objects.filter(reference_url=ref["rights_url"]).exists()
+            )
+            for value in (ref["rights_statement"], ref["rights_url"]):
+                self.assertIn(value, source.attributions)
+                self.assertIn(value, dataset.description)
+
+    def test_rejects_mixed_or_incomplete_rights_metadata(self):
+        first = self.manifest["sources"]["first"]
+        self.manifest["schema_version"] = "1.1"
+        first.update(
+            rights_statement="Public domain mark", rights_url="https://example.org/pdm"
+        )
+        with self.assertRaisesRegex(CommandError, "rights"):
+            self.run_import()
+        del first["license"], first["license_url"], first["rights_url"]
+        self.manifest["schema_version"] = "1.0"
+        with self.assertRaisesRegex(CommandError, "rights"):
+            self.run_import()
+        self.manifest["schema_version"] = "1.1"
+        with self.assertRaisesRegex(CommandError, "rights_url"):
+            self.run_import()
+        first["rights_url"] = "javascript:alert(1)"
+        with self.assertRaises(CommandError):
+            self.run_import()
+        self.assertFalse(GeoDatasetSource.objects.exists())
+
+    def test_display_notice_requires_version_1_1_and_full_credit(self):
+        item = self.manifest["sources"]["first"]
+        item["display_attribution"] = item["attribution"]
+        with self.assertRaisesRegex(CommandError, "display attribution"):
+            self.run_import()
+        self.manifest["schema_version"] = "1.1"
+        item["display_attribution"] = "Unknown publisher"
+        with self.assertRaisesRegex(CommandError, "display attribution"):
+            self.run_import()
+        self.assertFalse(GeoDatasetSource.objects.exists())
 
     def test_rejects_incomplete_licence_on_supporting_data(self):
         self.manifest["sources"]["first"]["additional_references"] = [
@@ -385,6 +490,83 @@ class ImportGeoDatasetPointsTests(TestCase):
         with self.assertRaisesRegex(CommandError, "Disabled or changed provider"):
             self.run_import()
         self.assertEqual(GeoDatasetImportRun.objects.count(), 1)
+        self.assertEqual(GeoDataset.objects.count(), 1)
+
+    def test_replay_detects_lost_citations_before_combining_snapshots(self):
+        self.manifest["schema_version"] = "1.1"
+        item = self.manifest["sources"]["first"]
+        item["additional_references"] = [
+            {
+                "title": "Supporting data",
+                "metadata_url": "https://example.org/support",
+                "attribution": "Survey office. Modified.",
+                "display_attribution": "Survey office",
+                "license": item["license"],
+                "license_url": item["license_url"],
+            }
+        ]
+        self.run_import()
+        original = GeoDataset.objects.get()
+        supporting = original.sources.get(title="Supporting data")
+        original.sources.remove(supporting)
+        self.add_source("second")
+        self.manifest["collection"] = {
+            "region": "XY",
+            "name": "Combined",
+            "members": ["first", "second"],
+            "description": "Two surveys",
+        }
+        with self.assertRaisesRegex(CommandError, "credits"):
+            self.run_import()
+        self.assertEqual(GeoDataset.objects.count(), 1)
+        original.sources.add(supporting)
+        self.run_import()
+        combined = GeoDataset.objects.get(external_snapshot__isnull=True)
+        combined.display_attribution = ""
+        combined.save()
+        with self.assertRaisesRegex(CommandError, "credits"):
+            self.run_import()
+        combined.display_attribution = original.display_attribution
+        combined.description = "Two surveys"
+        combined.save()
+        with self.assertRaisesRegex(CommandError, "credits"):
+            self.run_import()
+
+    def test_replay_accepts_multiline_credits_with_windows_line_endings(self):
+        self.manifest["schema_version"] = "1.1"
+        item = self.manifest["sources"]["first"]
+        notice = "Survey office\r\nData modified"
+        item.update(display_attribution=notice, attribution=notice)
+        self.run_import()
+        self.run_import()
+        self.assertEqual(GeoDataset.objects.count(), 1)
+
+    def test_replay_rejects_a_suffix_on_a_collection_citation_url(self):
+        self.add_source("second")
+        self.manifest["collection"] = {
+            "name": "Combined",
+            "region": "XY",
+            "description": "Two surveys",
+            "members": ["first", "second"],
+        }
+        self.run_import()
+        combined = GeoDataset.objects.get(name="Combined")
+        url = self.manifest["sources"]["first"]["metadata_url"]
+        combined.description = combined.description.replace(url, url + "/unrelated")
+        combined.save()
+        with self.assertRaisesRegex(CommandError, "credits"):
+            self.run_import()
+
+    def test_replay_supports_original_version_1_0_credits(self):
+        self.run_import()
+        original = GeoDataset.objects.get()
+        source = self.manifest["sources"]["first"]
+        original.description = (
+            f"{source['selection']}\n{source['title']} — {source['attribution']}, "
+            f"{source['license']} ({source['license_url']}) — {source['metadata_url']}"
+        )
+        original.save()
+        self.run_import()
         self.assertEqual(GeoDataset.objects.count(), 1)
 
     def test_replay_and_refresh_keep_the_original_snapshot_read_only(self):

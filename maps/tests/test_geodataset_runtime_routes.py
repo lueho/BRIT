@@ -84,6 +84,13 @@ class GeoDataSetRuntimeRouteTestCase(TestCase):
         self.assertContains(response, self.dataset.get_map_url())
         self.assertContains(response, 'aria-label="View toggle"')
 
+    def test_dataset_detail_shows_attribution_without_a_description(self):
+        self.dataset.description = ""
+        self.dataset.display_attribution = "Survey office, data modified"
+        self.dataset.save()
+        response = self.client.get(self.dataset.get_absolute_url())
+        self.assertContains(response, self.dataset.display_attribution)
+
     def test_dataset_detail_renders_source_modal_links(self):
         response = self.client.get(
             reverse("geodataset-detail", kwargs={"pk": self.dataset.pk})
