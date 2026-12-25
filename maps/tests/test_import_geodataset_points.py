@@ -541,6 +541,22 @@ class ImportGeoDatasetPointsTests(TestCase):
         self.run_import()
         self.assertEqual(GeoDataset.objects.count(), 1)
 
+    def test_replay_rejects_a_suffix_on_a_collection_citation_url(self):
+        self.add_source("second")
+        self.manifest["collection"] = {
+            "name": "Combined",
+            "region": "XY",
+            "description": "Two surveys",
+            "members": ["first", "second"],
+        }
+        self.run_import()
+        combined = GeoDataset.objects.get(name="Combined")
+        url = self.manifest["sources"]["first"]["metadata_url"]
+        combined.description = combined.description.replace(url, url + "/unrelated")
+        combined.save()
+        with self.assertRaisesRegex(CommandError, "credits"):
+            self.run_import()
+
     def test_replay_supports_original_version_1_0_credits(self):
         self.run_import()
         original = GeoDataset.objects.get()

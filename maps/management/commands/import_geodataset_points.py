@@ -167,16 +167,21 @@ def _display_attribution(items):
     return "\n".join(dict.fromkeys(notices))
 
 
+def _whole_lines(text):
+    # Match complete citation lines, including the final URL on the last line.
+    return f"\n{normalize_newlines(text)}\n"
+
+
 def _verify_credits(dataset, references, items):
     # A previous registration may have been edited independently of its run.
     # Never propagate missing or unrelated references to another collection.
     actual_sources = set(dataset.sources.values_list("pk", flat=True))
-    description = normalize_newlines(dataset.description or "")
+    description = _whole_lines(dataset.description or "")
     display = normalize_newlines(dataset.display_attribution)
     # The original 1.0 importer separated the attribution and licence with a comma.
     missing_credit = any(
-        normalize_newlines(_credits(item)) not in description
-        and normalize_newlines(_credits(item, separator=", ")) not in description
+        _whole_lines(_credits(item)) not in description
+        and _whole_lines(_credits(item, separator=", ")) not in description
         for item in items
     )
     if (
