@@ -347,6 +347,17 @@ function createMapProgressBar(containerId = 'map-progress-container') {
 let activeFeatureLoader = null;
 let featureLoadGeneration = 0;
 
+// The coverage layer replaces a filtered stream without starting a new one.
+function cancelFeatureLoad() {
+    featureLoadGeneration++;
+    if (activeFeatureLoader) {
+        activeFeatureLoader.abort();
+        activeFeatureLoader = null;
+        // Aborts bypass onError, so the superseded load's bar must go here.
+        createMapProgressBar().hide();
+    }
+}
+
 /**
  * Enhanced fetchFeatureGeometries with streaming support and progress
  * 
@@ -362,14 +373,9 @@ async function fetchFeatureGeometriesWithProgress(params) {
     hideMapOverlay();
     if (typeof hideMapError === 'function') hideMapError();
 
-    const generation = ++featureLoadGeneration;
+    cancelFeatureLoad();
+    const generation = featureLoadGeneration;
     const isCurrent = () => generation === featureLoadGeneration;
-    if (activeFeatureLoader) {
-        activeFeatureLoader.abort();
-        activeFeatureLoader = null;
-        // Aborts bypass onError, so the superseded load's bar must go here.
-        createMapProgressBar().hide();
-    }
 
     // Start with provided params, add featuresId if set
     const finalParams = params instanceof URLSearchParams ? params : new URLSearchParams(params || {});

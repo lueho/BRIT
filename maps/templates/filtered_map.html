@@ -15,7 +15,7 @@
 {% endblock title %}
 
 {% block content %}
-    <div class="row">
+    <div class="row{% if map_config.coverageUrl %} coverage-map gy-3{% endif %}">
         <div class="col-md-9">
             {% block map_content %}
                 {% leaflet_js %}
@@ -23,7 +23,7 @@
 
                 <div class="card shadow">
                     <div class="card-header bg-body-tertiary border-bottom-0 py-3">
-                        <div class="d-flex align-items-center justify-content-between">
+                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
                             <h5 class="mb-0">
                                 {% block map_card_header %}
                                     {{ map_title }}
@@ -64,6 +64,7 @@
                         {% endif %}
                     </div>
                     <div class="card-body map-card-body map-height p-0">
+                        {% if not map_config.coverageUrl %}
                         <div id="map-overlay">
                             <div class="overlay-content">
                                 <button type="button"
@@ -80,10 +81,31 @@
                                 </p>
                             </div>
                         </div>
+                        {% endif %}
                         {% leaflet_map "main" %}
                     </div>
                     <div class="card-footer d-flex">
                         {% block map_card_footer %}
+                            {% if map_config.coverageUrl %}
+                                <div class="w-100 small">
+                                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                                        <strong id="coverage-status" role="status">Loading coverage…</strong>
+                                        <a href="{{ dataset.get_map_url }}" id="coverage-reset">Full extent</a>
+                                    </div>
+                                    <div id="coverage-legend" hidden>
+                                        <div class="d-flex align-items-center flex-wrap gap-2 column-gap-3 my-1">
+                                            <span class="coverage-key coverage-empty">No records in this collection</span>
+                                            <span class="coverage-key coverage-low">1–99</span>
+                                            <span class="coverage-key coverage-mid">100–999</span>
+                                            <span class="coverage-key coverage-high">1,000+</span>
+                                        </div>
+                                        <span class="text-body-secondary">
+                                            {{ coverage_record_count|floatformat:"0g" }} records in total.
+                                            Coverage can be partial within each cell. Zoom in to see individual records.
+                                        </span>
+                                    </div>
+                                </div>
+                            {% endif %}
                         {% endblock map_card_footer %}
                     </div>
                 </div>
@@ -121,18 +143,20 @@
                                     <i class="fas fa-chart-bar"></i> Summary
                                 </button>
                             </li>
-                            <li class="nav-item" role="presentation">
-                                <button class="nav-link"
-                                        id="options-tab"
-                                        data-bs-toggle="tab"
-                                        data-bs-target="#options-pane"
-                                        type="button"
-                                        role="tab"
-                                        aria-controls="options-pane"
-                                        aria-selected="false">
-                                    <i class="fas fa-gear"></i> Options
-                                </button>
-                            </li>
+                            {% if not map_config.coverageUrl %}
+                                <li class="nav-item" role="presentation">
+                                    <button class="nav-link"
+                                            id="options-tab"
+                                            data-bs-toggle="tab"
+                                            data-bs-target="#options-pane"
+                                            type="button"
+                                            role="tab"
+                                            aria-controls="options-pane"
+                                            aria-selected="false">
+                                        <i class="fas fa-gear"></i> Options
+                                    </button>
+                                </li>
+                            {% endif %}
                         </ul>
                     </div>
                     <div class="card-body">
@@ -153,7 +177,7 @@
                                                             type="button"
                                                             onclick="clickedFilterButton()">Filter</button>
                                                     <a class="btn btn-sm btn-outline-secondary"
-                                                       href="{% if private_list_owner %}{{ object_list.model.private_map_url }}?scope=private{% else %}{{ object_list.model.public_map_url }}?scope=published{% endif %}"
+                                                       href="{% if map_config.coverageUrl %}{{ dataset.get_map_url }}{% elif private_list_owner %}{{ object_list.model.private_map_url }}?scope=private{% else %}{{ object_list.model.public_map_url }}?scope=published{% endif %}"
                                                        aria-label="Reset filters">Reset</a>
                                                 </div>
                                             {% endblock filter_form_buttons %}
@@ -168,7 +192,11 @@
                                  tabindex="0">
                                 {% block filter_result_card %}
                                     <div id="summary-container">
-                                        <p class="card-text">No data selected, yet.</p>
+                                        {% if map_config.coverageUrl %}
+                                            <p class="card-text">{{ coverage_record_count|floatformat:"0g" }} records in the full collection.</p>
+                                        {% else %}
+                                            <p class="card-text">No data selected, yet.</p>
+                                        {% endif %}
                                     </div>
                                     {% if visible_sources %}
                                         <p class="card-text mt-3">
@@ -184,19 +212,21 @@
                                     {% endif %}
                                 {% endblock filter_result_card %}
                             </div>
-                            <div class="tab-pane fade"
-                                 id="options-pane"
-                                 role="tabpanel"
-                                 aria-labelledby="options-tab"
-                                 tabindex="0">
-                                {% block options_card %}
-                                    {# Export actions placeholder – override per map to add export buttons #}
-                                    {% block map_export_actions %}
-                                    {% endblock map_export_actions %}
-                                {% endblock options_card %}
-                                {% block extra_cards %}
-                                {% endblock extra_cards %}
-                            </div>
+                            {% if not map_config.coverageUrl %}
+                                <div class="tab-pane fade"
+                                     id="options-pane"
+                                     role="tabpanel"
+                                     aria-labelledby="options-tab"
+                                     tabindex="0">
+                                    {% block options_card %}
+                                        {# Export actions placeholder – override per map to add export buttons #}
+                                        {% block map_export_actions %}
+                                        {% endblock map_export_actions %}
+                                    {% endblock options_card %}
+                                    {% block extra_cards %}
+                                    {% endblock extra_cards %}
+                                </div>
+                            {% endif %}
                         </div>
                     </div>
                 </div>
@@ -211,6 +241,9 @@
     {{ block.super }}
     <script src="{% static 'js/filter_utils.min.js' %}"></script>
     <script src="{% static 'js/maps.min.js' %}"></script>
+    {% if map_config.coverageUrl %}
+        <script src="{% static 'js/point_coverage.min.js' %}"></script>
+    {% endif %}
     <script src="{% static 'js/streaming-geojson.min.js' %}"></script>
 
     {{ map_config|json_script:"mapConfig" }}

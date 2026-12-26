@@ -27,6 +27,7 @@ from .views import (
     GeoDataSetPrivateGalleryView,
     GeoDataSetPublishedFilterView,
     GeoDataSetPublishedGalleryView,
+    GeoDataSetRuntimeCoverageView,
     GeoDataSetRuntimeFeatureDetailView,
     GeoDataSetRuntimeFeatureGeoJSONView,
     GeoDataSetRuntimeFilterOptionsView,
@@ -111,6 +112,11 @@ urlpatterns = [
         "geodatasets/<int:pk>/features/<int:feature_pk>/",
         GeoDataSetRuntimeFeatureDetailView.as_view(),
         name="geodataset-feature-detail",
+    ),
+    path(
+        "geodatasets/<int:pk>/coverage/",
+        GeoDataSetRuntimeCoverageView.as_view(),
+        name="geodataset-coverage",
     ),
     path(
         "geodatasets/<int:pk>/features.geojson",
