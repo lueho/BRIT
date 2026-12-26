@@ -221,10 +221,13 @@ function createPointCoverage(map, config, renderer) {
             // A new inventory needs its own credits. Stop moveend from
             // restoring the old overview while waiting for a page reload.
             hide();
+            config.onInventoriesChanged?.();
             document.getElementById('inventories').remove();
             document.getElementById('coverage-notices')?.remove();
             status.textContent = 'Published inventories changed.';
-            document.getElementById('coverage-reset').textContent = 'Reload map';
+            const reset = document.getElementById('coverage-reset');
+            reset.textContent = 'Reload map';
+            reset.href = window.location.pathname;
             return;
         }
         if (!response.ok) throw new Error('Coverage unavailable');
@@ -245,9 +248,14 @@ function createPointCoverage(map, config, renderer) {
 
     async function refresh(revalidate = true) {
         clear('Loading records…');
+        const url = new URL(config.coverageUrl, window.location.origin);
+        if (config.filtered && !overview.cells.length) {
+            if (revalidate && !await load(url, 'HEAD')) return;
+            status.textContent = 'No matches. Change or clear the filters.';
+            return;
+        }
         const bounds = map.getBounds();
         const zoom = map.getZoom();
-        const url = new URL(config.coverageUrl, window.location.origin);
         if (zoom >= 13 && bounds.getEast() - bounds.getWest() <= 0.5
             && bounds.getNorth() - bounds.getSouth() <= 0.5) {
             url.searchParams.set('bbox', bounds.toBBoxString());
@@ -274,7 +282,8 @@ function createPointCoverage(map, config, renderer) {
         overview = data;
         if (total) {
             const n = overview.cells.reduce((sum, cell) => sum + cell[2], 0);
-            total.textContent = `${n.toLocaleString()} ${n === 1 ? 'record' : 'records'}`;
+            const noun = n === 1 ? 'record' : 'records';
+            total.textContent = `${n.toLocaleString()} ${config.filtered ? 'matching ' : ''}${noun}`;
         }
         if (!fitted && overview.cells.length) {
             const bounds = L.latLngBounds([]);
@@ -294,6 +303,7 @@ function createPointCoverage(map, config, renderer) {
 
     function hide() {
         recordRequest?.abort();
+        if (total) total.textContent = '';
         map.off('moveend', refresh);
         if (config.inventoryRecords) {
             map.off('click', showGap);
@@ -305,7 +315,8 @@ function createPointCoverage(map, config, renderer) {
 
     function showGap(event) {
         if (showingGrid) {
-            coveragePopup(event.latlng).setContent('No records in this cell.').openOn(map);
+            const message = config.filtered ? 'No matches in this cell.' : 'No records in this cell.';
+            coveragePopup(event.latlng).setContent(message).openOn(map);
         }
     }
 

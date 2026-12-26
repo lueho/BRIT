@@ -1,4 +1,45 @@
 {% extends "filtered_map.html" %}
+{% load static %}
+
+{% block style_sheets %}
+    {{ block.super }}
+    <link rel="stylesheet" href="{% static 'css/roadside_tree_map.min.css' %}">
+{% endblock style_sheets %}
+
+{% block map_column_class %}col-lg tree-map-column{% endblock %}
+{% block sidebar_column_class %}col-lg-auto tree-map-sidebar{% endblock %}
+
+{% block map_card_header %}
+    {{ map_title }}
+    <span class="d-block small text-body-secondary mt-1" id="coverage-total" role="status"></span>
+{% endblock map_card_header %}
+
+{% block map_card_header_actions %}
+    {% if inventories %}
+        <button id="tree-filter-toggle"
+                class="btn btn-primary btn-sm d-lg-none"
+                type="button"
+                data-bs-toggle="offcanvas"
+                data-bs-target="#tree-filters"
+                aria-controls="tree-filters">
+            <i class="fa-solid fa-sliders me-1" aria-hidden="true"></i> Filters
+            <span id="tree-filter-count"></span>
+        </button>
+    {% endif %}
+    {{ block.super }}
+{% endblock map_card_header_actions %}
+
+{% block map_card_toolbar %}
+    {% if tree_filters.errors %}
+        <div class="alert alert-warning small mb-0 mt-2" role="alert">
+            <strong>Check your filters.</strong>
+            A value is invalid or a filter is no longer available.
+            <a class="alert-link" href="{{ request.path }}">Clear all</a>
+        </div>
+    {% else %}
+        <div id="tree-active-filters" role="group" aria-label="Applied filters" hidden></div>
+    {% endif %}
+{% endblock map_card_toolbar %}
 
 {% block map_card_footer %}
     <div class="w-100">
@@ -20,13 +61,81 @@
 {% endblock map_card_footer %}
 
 {% block user_actions %}
+    {% if inventories %}
+        <form id="tree-filters"
+              class="offcanvas-lg offcanvas-end"
+              aria-labelledby="tree-filter-title"
+              tabindex="-1"
+              autocomplete="off"
+              method="get">
+            <div class="card shadow">
+                <div class="card-header d-flex align-items-center gap-2 py-3">
+                    <h2 class="h5 mb-0 me-auto" id="tree-filter-title">
+                        <i class="fa-solid fa-sliders text-primary me-1" aria-hidden="true"></i> Filters
+                    </h2>
+                    {% if tree_filters.errors %}
+                        <a href="{{ request.path }}" class="small">Clear all</a>
+                    {% else %}
+                        <button class="btn btn-sm btn-link" type="button" id="tree-clear">Clear all</button>
+                    {% endif %}
+                    <button class="btn-close d-lg-none"
+                            type="button"
+                            data-bs-dismiss="offcanvas"
+                            data-bs-target="#tree-filters"
+                            aria-label="Close filters"></button>
+                </div>
+                <div class="card-body d-flex flex-column gap-3">
+                    {% if inventories|length > 1 or tree_filters.inventory.value %}
+                        <div data-filter-label="Inventory">
+                            <label class="form-label" for="{{ tree_filters.inventory.id_for_label }}">Inventory</label>
+                            {{ tree_filters.inventory }}
+                        </div>
+                    {% endif %}
+                    {% if tree_filters.tree %}
+                        <div data-filter-label="{{ tree_filters.tree.label }}">
+                            <label class="form-label" for="{{ tree_filters.tree.id_for_label }}">{{ tree_filters.tree.label }}</label>
+                            {{ tree_filters.tree }}
+                        </div>
+                    {% endif %}
+                    {% if tree_filters.place %}
+                        <div data-filter-label="{{ tree_filters.place.label }}">
+                            <label class="form-label" for="{{ tree_filters.place.id_for_label }}">{{ tree_filters.place.label }}</label>
+                            {{ tree_filters.place }}
+                        </div>
+                    {% endif %}
+                    {% if tree_filters.ranges.planting_year %}
+                        {% include "tree_map_range.html" with fields=tree_filters.ranges.planting_year only %}
+                    {% endif %}
+                    {% if tree_filters.measurements %}
+                        <details class="border-top pt-3" {% if tree_filters.errors %}open{% endif %}>
+                            <summary class="d-flex align-items-center justify-content-between">
+                                Tree measurements
+                                <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                            </summary>
+                            <div class="d-flex flex-column gap-3 mt-3">
+                                {% for fields in tree_filters.measurements %}
+                                    {% include "tree_map_range.html" with fields=fields only %}
+                                {% endfor %}
+                            </div>
+                        </details>
+                    {% endif %}
+                    {% if tree_filters.ranges %}
+                        <p class="tree-range-hint small text-body-secondary mb-0">Ranges include only trees with a recorded value.</p>
+                    {% endif %}
+                </div>
+                <div class="card-footer">
+                    <button type="submit" class="btn btn-primary w-100">Apply filters</button>
+                </div>
+            </div>
+        </form>
+    {% endif %}
     <section id="inventories" class="card shadow brit-scroll-target" aria-labelledby="inventory-heading">
         <div class="card-body">
             <h5 class="card-title" id="inventory-heading">Published inventories ({{ inventories|length }})</h5>
             {% if inventories %}
-                <p class="mb-1 fw-semibold" id="coverage-total"></p>
                 <p class="small text-body-secondary mb-0">
-                    Surveys can overlap or cover different years. Blank areas have no published records.
+                    Blank areas have no records for the current selection.
+                    {% if inventories|length > 1 %}Surveys may overlap or cover different years.{% endif %}
                 </p>
             {% else %}
                 <p class="mb-0">No published roadside-tree inventories are available.</p>
@@ -45,6 +154,20 @@
     </section>
 {% endblock user_actions %}
 
+{% block javascript %}
+    <script src="{% static 'js/roadside_tree_map.min.js' %}"></script>
+    {{ block.super }}
+{% endblock javascript %}
+
 {% block map_init %}
-    createPointCoverage(map, mapConfig, L.canvas({padding: 0.5})).show(false);
+    {% if tree_filters.errors %}
+        document.getElementById('coverage-status').textContent = 'Check your filters.';
+    {% else %}
+        const coverage = createPointCoverage(map, mapConfig, L.canvas({padding: 0.5}));
+        {% if inventories %}
+            initRoadsideTreeFilters(coverage, mapConfig);
+        {% else %}
+            coverage.show(false);
+        {% endif %}
+    {% endif %}
 {% endblock map_init %}

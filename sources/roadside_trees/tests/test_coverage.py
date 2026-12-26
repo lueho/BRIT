@@ -159,6 +159,192 @@ class PublishedRoadsideTreeTests(PointBundleTestCase):
             GeoDataset.objects.select_related("runtime_configuration").order_by("pk")
         )
 
+    def import_filterable_trees(self):
+        # Keep the sample bundle's row shape, using real roadside-tree columns.
+        self.manifest["label_field"] = "scientific_name"
+        self.manifest["columns"] = {
+            {"title": "scientific_name", "width": "height_m"}.get(key, key): spec
+            for key, spec in self.manifest["columns"].items()
+        }
+        self.manifest["columns"]["scientific_name"]["search"] = True
+        for key, name in [("first", "Tilia cordata"), ("second", "Quercus robur")]:
+            self.add_source(key, name=name)
+            self.manifest["sources"][key]["slug"] = f"de-roadside-trees-{key}"
+        self.run_import()
+        GeoDataset.objects.update(publication_status="published")
+        return GeoDataset.objects.order_by("name")
+
+    def test_filters_apply_to_overviews_dense_cells_points_and_record_links(self):
+        first, second = self.import_filterable_trees()
+        url = reverse("roadside-tree-coverage")
+        filters = {"tree": "cORData", "height_min": "4.5", "height_max": "5"}
+        self.assertEqual(self.client.get(url).json()["cells"], [[1010, 5320, 2]])
+        self.assertEqual(
+            self.client.get(url, filters).json()["cells"], [[1010, 5320, 1]]
+        )
+        with CaptureQueriesContext(connection) as queries:
+            self.assertEqual(
+                self.client.get(url, filters).json()["cells"], [[1010, 5320, 1]]
+            )
+        self.assertFalse(any("ST_X(" in q["sql"] for q in queries))
+        local = {**filters, "bbox": "10.09,53.19,10.11,53.21"}
+        self.assertEqual(
+            self.client.get(url, local).json()["points"], [[10.1, 53.2, 1, first.pk]]
+        )
+        with patch("maps.point_coverage.MAX_VIEWPORT_POINTS", 0):
+            self.assertEqual(
+                self.client.get(url, local).json()["cells"], [[10100, 53200, 1]]
+            )
+        for dataset, status in [(first, 200), (second, 404)]:
+            response = self.client.get(url, {**filters, "record": f"{dataset.pk}:1"})
+            self.assertEqual(response.status_code, status)
+        self.assertEqual(
+            self.client.get(url, {"inventory": second.pk, **filters}).json()["cells"],
+            [],
+        )
+        self.assertEqual(self.client.get(url, {"height_min": 6}).json()["cells"], [])
+        self.assertEqual(self.client.get(url).json()["cells"], [[1010, 5320, 2]])
+
+    def test_shareable_map_filters_reflect_only_public_inventory_fields(self):
+        first, second = self.import_filterable_trees()
+        page = reverse("roadside-tree-map")
+        query = {"inventory": first.pk, "tree": "Tilia", "height_min": "4.5"}
+        response = self.client.get(page, query)
+        self.assertContains(response, 'id="tree-filters"')
+        self.assertContains(response, 'aria-controls="tree-filters"')
+        self.assertContains(response, 'name="inventory"')
+        self.assertContains(response, 'name="tree"')
+        self.assertContains(response, 'value="Tilia"')
+        self.assertContains(response, 'aria-label="Height (m) min"')
+        self.assertContains(response, 'aria-label="Height (m) max"')
+        self.assertNotContains(response, 'name="planting_year_min"')
+        self.assertNotContains(response, 'name="place"')
+        self.assertContains(response, 'id="tree-active-filters"')
+        self.assertContains(response, "Apply filters")
+        self.assertContains(response, "Clear all")
+        coverage = response.context["map_config"]["coverageUrl"]
+        self.assertEqual(self.client.get(coverage).json()["cells"], [[1010, 5320, 1]])
+        GeoDataset.objects.filter(pk=first.pk).update(publication_status="private")
+        self.client.force_login(self.owner)
+        invalid = self.client.get(page, query)
+        self.assertContains(invalid, "Check your filters")
+        self.assertNotContains(invalid, first.name)
+        self.assertNotContains(invalid, first.get_map_url())
+        self.assertNotContains(invalid, "createPointCoverage(")
+        second.column_policies.filter(column_name="height_m").update(
+            is_filterable=False
+        )
+        remaining = self.client.get(page)
+        self.assertNotContains(remaining, 'name="inventory"')
+        self.assertNotContains(remaining, 'name="height_min"')
+        self.assertContains(remaining, 'name="tree"')
+
+    def test_inventory_selection_limits_controls_and_validates_shared_links(self):
+        first, second = self.import_filterable_trees()
+        second.column_policies.filter(column_name="height_m").update(
+            is_filterable=False
+        )
+        page = reverse("roadside-tree-map")
+        coverage = reverse("roadside-tree-coverage")
+        config = self.client.get(page).context["map_config"]
+        self.assertEqual(
+            config["inventoryFilters"],
+            {str(first.pk): ["tree", "height"], str(second.pk): ["tree"]},
+        )
+        query = {"inventory": second.pk, "height_min": "3"}
+        self.assertContains(self.client.get(page, query), "Check your filters")
+        self.assertEqual(self.client.get(coverage, query).status_code, 400)
+        # Across inventories, records with no suitable field cannot match a range.
+        self.assertEqual(
+            self.client.get(coverage, {"height_min": "3"}).json()["cells"],
+            [[1010, 5320, 1]],
+        )
+
+    def test_hamburg_has_location_and_measurements_but_no_height(self):
+        GeoDataset.objects.create(
+            name="Roadside Trees",
+            model_name="HamburgRoadsideTrees",
+            region=self.region,
+            owner=self.owner,
+            publication_status="published",
+        )
+        response = self.client.get(reverse("roadside-tree-map"))
+        self.assertContains(response, 'name="place"')
+        self.assertContains(response, 'name="planting_year_min"')
+        self.assertContains(response, 'name="crown_diameter_max"')
+        self.assertContains(response, 'name="stem_circumference_min"')
+        self.assertNotContains(response, 'name="height_min"')
+
+    def test_legacy_and_imported_filters_use_public_columns_and_literal_search(self):
+        first, second = self.import_filterable_trees()
+        legacy = GeoDataset.objects.create(
+            name="Roadside Trees",
+            model_name="HamburgRoadsideTrees",
+            region=self.region,
+            owner=self.owner,
+            publication_status="published",
+        )
+        HamburgRoadsideTrees.objects.create(
+            geom=Point(9.951, 53.551, srid=4326),
+            art_latein="Tilia cordata",
+            gattung_deutsch="Linde",
+            strasse="Mühlenweg",
+            pflanzjahr=1998,
+            stammumfang=80,
+            kronendurchmesser=5,
+        )
+        HamburgRoadsideTrees.objects.create(
+            geom=Point(9.951, 53.551, srid=4326), art_latein="Acer"
+        )
+        url = reverse("roadside-tree-coverage")
+        hamburg = [[995, 5355, 1]]
+        self.assertCountEqual(
+            self.client.get(url, {"tree": "Tilia"}).json()["cells"],
+            [*hamburg, [1010, 5320, 1]],
+        )
+        for query in (
+            {"inventory": legacy.pk, "tree": "Tilia"},
+            {"tree": "linde"},
+            {"place": "Mühlen"},
+            {"planting_year_min": 1998, "planting_year_max": 1998},
+            {"stem_circumference_min": 80},
+            {"crown_diameter_max": "5.5"},
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(self.client.get(url, query).json()["cells"], hamburg)
+        for term in ("%", "_", "Linde' OR TRUE --"):
+            self.assertEqual(self.client.get(url, {"tree": term}).json()["cells"], [])
+        old_url = self.client.get(reverse("roadside-tree-map")).context["map_config"][
+            "coverageUrl"
+        ]
+        first.column_policies.filter(column_name="scientific_name").update(
+            is_visible=False
+        )
+        self.assertEqual(self.client.head(old_url).status_code, 409)
+        self.assertEqual(
+            self.client.get(url, {"tree": "Tilia"}).json()["cells"], hamburg
+        )
+        self.client.force_login(self.owner)
+        GeoDataset.objects.filter(pk=second.pk).update(publication_status="private")
+        self.assertEqual(
+            self.client.get(url, {"inventory": second.pk}).status_code, 400
+        )
+        self.assertEqual(self.client.get(url, {"tree": "Quercus"}).json()["cells"], [])
+
+    def test_invalid_filters_do_not_return_unfiltered_data(self):
+        self.import_filterable_trees()
+        for query in (
+            {"height_min": "6", "height_max": "5"},
+            {"height_min": "NaN"},
+            {"height_max": "-1"},
+            {"planting_year_min": "2020"},
+            {"inventory": "missing"},
+            {"tree": "a" * 101},
+        ):
+            with self.subTest(query=query):
+                response = self.client.get(reverse("roadside-tree-coverage"), query)
+                self.assertEqual(response.status_code, 400)
+
     def test_overview_batches_cache_misses_and_reuses_immutable_grids(self):
         first, second = self.import_pair()
         url = reverse("roadside-tree-coverage")
