@@ -453,6 +453,29 @@ class LookupTableEvaluatorTestCase(Step2TestBase):
 
 
 class TemporalProfileAndCompositionTestCase(Step2TestBase):
+    def test_temporal_profile_share_must_be_within_unit_interval(self):
+        profile = TemporalProfile.objects.create(
+            owner=self.user,
+            name="Bounded",
+            temporal_distribution=self.months_dist,
+        )
+        share = TemporalProfileShare(profile=profile, timestep=self.jan)
+        for value in (-0.1, 1.1, float("nan"), float("inf")):
+            with self.subTest(share=value):
+                share.share = value
+                with self.assertRaises(ValidationError) as ctx:
+                    share.full_clean()
+                self.assertIn("share", ctx.exception.message_dict)
+        for value in (0.0, 0.5, 1.0):
+            with self.subTest(share=value):
+                share.share = value
+                share.full_clean()
+        for value in (None, "abc"):
+            with self.subTest(share=value):
+                share.share = value
+                with self.assertRaises(ValidationError):
+                    share.full_clean()
+
     def test_temporal_profile_distributes_annual_total(self):
         profile = TemporalProfile.objects.create(
             owner=self.user,

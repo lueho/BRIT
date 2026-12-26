@@ -1304,16 +1304,19 @@ class TemporalProfileShare(models.Model):
 
     def clean(self):
         super().clean()
+        errors = {}
         if (
             self.profile_id
             and self.timestep_id
             and self.timestep.distribution_id != self.profile.temporal_distribution_id
         ):
-            raise ValidationError(
-                {
-                    "timestep": "Timestep must belong to the profile's temporal distribution."
-                }
+            errors["timestep"] = (
+                "Timestep must belong to the profile's temporal distribution."
             )
+        if isinstance(self.share, int | float) and not 0 <= self.share <= 1:
+            errors["share"] = "Share must be between 0 and 1."
+        if errors:
+            raise ValidationError(errors)
 
     def save(self, *args, **kwargs):
         with transaction.atomic():
