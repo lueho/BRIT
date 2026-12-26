@@ -43,6 +43,25 @@ class EnvironmentSettingsTests(SimpleTestCase):
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
 
+    def test_named_email_port_is_preserved_without_failing_startup(self):
+        completed = self.run_settings_assertions(
+            {"EMAIL_HOST": "smtp.example.org", "EMAIL_PORT": "submissions"},
+            "assert s.MAILERS['default']['OPTIONS']['port'] == 'submissions'",
+        )
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def test_email_host_port_suffix_is_split_when_email_port_is_unset(self):
+        completed = self.run_settings_assertions(
+            {"EMAIL_HOST": "smtp.example.org:587", "EMAIL_PORT": None},
+            (
+                "assert s.MAILERS['default']['OPTIONS']['host'] == 'smtp.example.org'; "
+                "assert s.MAILERS['default']['OPTIONS']['port'] == 587"
+            ),
+        )
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
 
 class RedisSettingsTests(SimpleTestCase):
     def test_importing_local_settings_does_not_mutate_testrunner_database_settings(
