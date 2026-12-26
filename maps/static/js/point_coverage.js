@@ -27,6 +27,9 @@ function createPointCoverage(map, config, renderer) {
     const color = level => palette.getPropertyValue(`--coverage-${level}`).trim();
     const colors = {low: color('low'), mid: color('mid'), high: color('high')};
     const layer = L.layerGroup().addTo(map);
+    // Keep selected cells and popups clear of the zoom controls, scale and attribution.
+    const paddingTopLeft = [48, 8];
+    const paddingBottomRight = [16, 60];
     let overview;
     let request;
     let recordRequest;
@@ -39,13 +42,12 @@ function createPointCoverage(map, config, renderer) {
         const container = map.getContainer();
         container.classList.add('brit-scroll-target');
         const action = browse.querySelector('button');
-        const position = item => showingGrid ? item.getBounds().getCenter() : item.getLatLng();
         browse.addEventListener('toggle', () => {
             if (!browse.open) return;
             action.textContent = showingGrid ? 'Zoom to cell' : 'View records';
             const precision = showingGrid ? 4 : 6;
             const options = layer.getLayers().map(item => {
-                const {lat, lng} = position(item);
+                const {lat, lng} = showingGrid ? item.getBounds().getCenter() : item.getLatLng();
                 const coordinates = `${lat.toFixed(precision)}, ${lng.toFixed(precision)}`;
                 return new Option(`${coordinates} · ${item.options.recordCount}`, layer.getLayerId(item));
             });
@@ -56,8 +58,13 @@ function createPointCoverage(map, config, renderer) {
             if (!item) return;
             // Keep the controls below the sticky navigation when returning from the footer.
             container.scrollIntoView({block: 'start', behavior: 'instant'});
-            if (showingGrid) container.focus({preventScroll: true});
-            item.fire('click', {latlng: position(item), focusPopup: true});
+            if (showingGrid) {
+                container.focus({preventScroll: true});
+                // The count covers the entire cell, including trees near its edges.
+                map.fitBounds(item.getBounds(), {maxZoom: map.getZoom() + 3, paddingTopLeft, paddingBottomRight});
+            } else {
+                item.fire('click', {latlng: item.getLatLng(), focusPopup: true});
+            }
         });
     }
 
@@ -96,17 +103,17 @@ function createPointCoverage(map, config, renderer) {
 
     function coveragePopup(latlng) {
         const size = map.getSize();
-        // Reserve the left edge for zoom, the bottom for scale and attribution,
-        // and 48px on each axis for Leaflet's margins, wrapper and tip.
-        const left = 48, right = 16, top = 8, bottom = 60;
+        // Reserve another 48px on each axis for Leaflet's margins, wrapper and tip.
+        const [left, top] = paddingTopLeft;
+        const [right, bottom] = paddingBottomRight;
         const maxWidth = Math.min(360, size.x - left - right - 48);
         return L.popup({
             className: 'coverage-popup',
             minWidth: Math.min(180, maxWidth),
             maxWidth,
             maxHeight: Math.min(350, size.y - top - bottom - 48),
-            autoPanPaddingTopLeft: [left, top],
-            autoPanPaddingBottomRight: [right, bottom],
+            autoPanPaddingTopLeft: paddingTopLeft,
+            autoPanPaddingBottomRight: paddingBottomRight,
         }).setLatLng(latlng);
     }
 

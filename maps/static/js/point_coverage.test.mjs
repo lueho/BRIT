@@ -186,12 +186,13 @@ test("inventory records with the same local ID stay distinct and a publication c
     const map = {
         options: {}, on(type, fn) { this[type] = fn; }, off(type) { delete this[type]; },
         closePopup() { popup.content = null; },
-        getZoom: () => 9, getSize: () => ({x: 480, y: 640}),
+        getZoom: () => 12, getSize: () => ({x: 270, y: 300}),
         getContainer() { return this; },
         classList: new Set(),
         focus(options) { this.focusOptions = options; },
         scrollIntoView(options) { this.scrollOptions = options; },
-        setView(center, zoom) { this.center = center; this.zoom = zoom; },
+        setView() { assert.fail("A fixed zoom crops the selected cell on a short map"); },
+        fitBounds(bounds, options) { this.fitted = bounds; this.fitOptions = options; },
         getMaxZoom: () => 19,
         getBounds: () => ({
             intersects: () => true,
@@ -221,7 +222,7 @@ test("inventory records with the same local ID stay distinct and a publication c
                 getLayers: () => markers, getLayerId: item => markers.indexOf(item),
                 getLayer: id => markers[id],
             }),
-            latLngBounds: () => ({getCenter: () => ({lat: 53.005, lng: 9.005})}),
+            latLngBounds: (sw, ne) => ({sw, ne, getCenter: () => ({lat: 53.005, lng: 9.005})}),
             rectangle: (bounds, options) => ({...shape(), options, getBounds: () => bounds}),
             circleMarker: ([lat, lng], options) => ({...shape(), options, getLatLng: () => ({lat, lng})}),
             popup: () => popup,
@@ -257,9 +258,12 @@ test("inventory records with the same local ID stay distinct and a publication c
     assert.equal(map.focusOptions.preventScroll, true);
     assert.ok(map.classList.has("brit-scroll-target"));
     assert.equal(map.scrollOptions.block, "start");
-    assert.equal(map.center.lat, 53.005);
-    assert.equal(map.zoom, 12);
-    map.getZoom = () => 16;
+    // At zoom 15 this cell is taller than the map. Both trees are at its southwest corner.
+    assert.deepEqual([...map.fitted.sw], [53, 9]);
+    assert.deepEqual([...map.fitted.ne], [53.01, 9.01]);
+    assert.equal(map.fitOptions.maxZoom, 15);
+    assert.ok(map.fitOptions.paddingBottomRight[1] >= 48);
+    map.getZoom = () => 14;
     await map.moveend();
     assert.equal(markers.length, 1);
     assert.equal(locations.options.length, 0);
