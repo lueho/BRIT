@@ -114,6 +114,15 @@ def _get_posted_object_or_404(model, pk, queryset=None):
         raise Http404 from None
 
 
+def _posted_feedstock(request):
+    """Resolve the ``feedstock`` POST field among materials the user may read."""
+    return _get_posted_object_or_404(
+        Material,
+        request.POST.get("feedstock"),
+        queryset=filter_queryset_for_user(Material.objects.all(), request.user),
+    )
+
+
 def _posted_sample_series(request, feedstock):
     """Resolve the optional ``sample_series`` POST field.
 
@@ -123,7 +132,11 @@ def _posted_sample_series(request, feedstock):
     raw = request.POST.get("sample_series")
     if not raw:
         return None
-    series = _get_posted_object_or_404(SampleSeries, raw)
+    series = _get_posted_object_or_404(
+        SampleSeries,
+        raw,
+        queryset=filter_queryset_for_user(SampleSeries.objects.all(), request.user),
+    )
     if series.material_id != feedstock.pk:
         raise InvalidParameterValue(
             "The sample series does not belong to the selected feedstock."
@@ -731,7 +744,7 @@ class ScenarioAddInventoryAlgorithmView(
             return self._post_stream(request, scenario, base_kind)
         if kind == "stream":
             return self._post_stream(request, scenario, ref)
-        feedstock = _get_posted_object_or_404(Material, request.POST.get("feedstock"))
+        feedstock = _posted_feedstock(request)
         algorithm = _get_posted_object_or_404(
             InventoryAlgorithm,
             ref or None,
@@ -781,7 +794,7 @@ class ScenarioAddInventoryAlgorithmView(
             return HttpResponseBadRequest(
                 f"'{BaseKind(base_kind).label}' does not apply to this dataset."
             )
-        feedstock = _get_posted_object_or_404(Material, request.POST.get("feedstock"))
+        feedstock = _posted_feedstock(request)
         try:
             sample_series = _posted_sample_series(request, feedstock)
             temporal_profile_id = request.POST.get("temporal_profile")
@@ -906,7 +919,7 @@ class ScenarioAlgorithmConfigurationUpdateView(
         current_feedstock = get_object_or_404(
             Material, id=self.kwargs.get("feedstock_pk")
         )
-        feedstock = _get_posted_object_or_404(Material, request.POST.get("feedstock"))
+        feedstock = _posted_feedstock(request)
         new_algorithm = _get_posted_object_or_404(
             InventoryAlgorithm, request.POST.get("inventory_algorithm")
         )
