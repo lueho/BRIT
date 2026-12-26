@@ -1,0 +1,34 @@
+{% extends widget.template_name %}
+
+{% block tomselect_url_setup %}
+    {{ block.super }}
+    const optionalFilter = filterConfig.filters[0];
+    delete filterConfig.filters;
+
+    function parameterValue(prefix) {
+        return document.getElementById('id_' + prefix + optionalFilter.source)?.value || '';
+    }
+
+    const baseFirstUrlFactory = createFirstUrlFunction;
+    createFirstUrlFunction = function(prefix, filterCfg) {
+        const baseFirstUrl = baseFirstUrlFactory(prefix, filterCfg);
+        return function(query) {
+            const url = baseFirstUrl(query);
+            const value = parameterValue(prefix);
+            return value ? addUrlParam(url, FILTER_PARAM, `'${optionalFilter.source}__${optionalFilter.lookup}=${value}'`) : url;
+        };
+    };
+    originalFirstUrl = createFirstUrlFunction(formPrefix, filterConfig);
+{% endblock %}
+
+{% block tomselect_config %}
+    {{ block.super }}
+    config.preload = false;
+    config.onFocus = function() {
+        const value = parameterValue(this.settings.formPrefix);
+        if (this._unitParameter !== value) {
+            this._unitParameter = value;
+            resetTomSelectState(this);
+        }
+    };
+{% endblock %}

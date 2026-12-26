@@ -13,6 +13,10 @@
               data-autocomplete-url="{{ field.field.workspace_autocomplete_url }}"
               data-label-field="{{ field.field.workspace_label_field }}"
               data-value-field="{{ field.field.workspace_value_field }}"
+              {% if field.field.workspace_filter_source %}
+              data-filter-source="{{ field.field.workspace_filter_source }}"
+              data-filter-lookup="{{ field.field.workspace_filter_lookup }}"
+              {% endif %}
               aria-describedby="{{ field.auto_id }}_helptext {{ field.auto_id }}_errors"
               {% if field.field.widget.allow_multiple_selected %}multiple{% endif %}
               {% if field.field.required %}required{% endif %}

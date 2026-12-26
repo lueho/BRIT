@@ -2,6 +2,7 @@
 
 from django.contrib.auth import get_user_model
 from django.forms import inlineformset_factory
+from django.template.loader import render_to_string
 from django.test import RequestFactory, TestCase
 
 from bibliography.models import Author, Source
@@ -17,6 +18,7 @@ from ..forms import (
     ProcessModalModelForm,
     ProcessModelForm,
     ProcessOperatingParameterInlineForm,
+    ProcessParameterSectionForm,
     ProcessQuickCreateForm,
     ProcessSectionFormSet,
     ProcessSourceSectionForm,
@@ -446,6 +448,29 @@ class ProcessOperatingParameterFormSetTestCase(TestCase):
             extra=1,
             can_delete=True,
         )
+
+    def test_inline_unit_widget_uses_the_prefixed_parameter_field(self):
+        row = self.formset_class(instance=self.process, prefix="operating_parameters")[
+            0
+        ]
+        self.assertEqual(
+            row.fields["unit"].widget.filter_by, ("parameter", "operating_parameter")
+        )
+        self.assertIn('id="id_operating_parameters-0-parameter"', str(row["parameter"]))
+        self.assertIn("operating_parameters\\u002D0\\u002Dunit", str(row["unit"]))
+        self.assertIn("lookup: 'operating_parameter'", str(row["unit"]))
+
+    def test_section_unit_widget_exposes_its_parameter_dependency(self):
+        row = ProcessParameterSectionForm(prefix="operating_parameters-0")
+        self.assertEqual(
+            row.fields["unit"].widget.filter_by, ("parameter", "operating_parameter")
+        )
+        html = render_to_string(
+            "utils/includes/workspace_field.html", {"field": row["unit"]}
+        )
+        self.assertIn('name="operating_parameters-0-unit"', html)
+        self.assertIn('data-filter-source="id_operating_parameters-0-parameter"', html)
+        self.assertIn('data-filter-lookup="parameter__operating_parameter"', html)
 
     def test_valid_formset(self):
         """Valid formset data should be valid."""

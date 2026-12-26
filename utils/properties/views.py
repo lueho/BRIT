@@ -1,3 +1,4 @@
+from django.db.models import Case, Q, When
 from django.shortcuts import get_object_or_404
 from django.urls import reverse_lazy
 from django.views.generic import TemplateView
@@ -58,7 +59,89 @@ class UnitAutocompleteView(UserCreatedObjectAutocompleteView):
     model = Unit
     search_lookups = ["name__icontains", "symbol__icontains"]
     value_fields = ["name", "symbol"]
-    filter_lookups = ("property__id",)
+    filter_lookups = ("property__id", "parameter__operating_parameter")
+    operating_parameter_units = {
+        "temperature": (
+            "°C",
+            "degC",
+            "celsius",
+            "K",
+            "kelvin",
+            "°F",
+            "degF",
+            "fahrenheit",
+        ),
+        "pressure": ("bar", "mbar", "Pa", "kPa", "MPa", "atm", "psi", "pascal"),
+        "residence_time": (
+            "s",
+            "min",
+            "h",
+            "d",
+            "yr",
+            "a",
+            "second",
+            "minute",
+            "hour",
+            "day",
+            "year",
+        ),
+        "throughput": (
+            "kg/h",
+            "t/a",
+            "t/h",
+            "t/d",
+            "kg/d",
+            "kg/s",
+            "Mg/a",
+            "m3/h",
+            "m³/h",
+        ),
+        "energy_demand": (
+            "kWh",
+            "MJ",
+            "GJ",
+            "kWh/kg",
+            "kWh/t",
+            "MJ/kg",
+            "GJ/t",
+            "MWh",
+            "kJ/kg",
+        ),
+        "yield": (
+            "%",
+            "percent",
+            "kg/kg",
+            "g/kg",
+            "t/t",
+            "kg/t",
+            "m3/t",
+            "m³/t",
+            "Nm3/t",
+            "L/t",
+        ),
+    }
+
+    def filter_by_lookup(self, queryset, lookup, value):
+        if lookup != "parameter__operating_parameter":
+            return super().filter_by_lookup(queryset, lookup, value)
+
+        if value == "ph":
+            relevant = Q(dimensionless=True)
+        elif tokens := self.operating_parameter_units.get(value):
+            relevant = Q()
+            for token in tokens:
+                relevant |= Q(symbol__iexact=token) | Q(name__iexact=token)
+        else:
+            return queryset
+        return queryset.alias(
+            parameter_priority=Case(When(relevant, then=0), default=1)
+        )
+
+    def order_queryset(self, queryset):
+        queryset = super().order_queryset(queryset)
+        if "parameter_priority" in queryset.query.annotations:
+            return queryset.order_by("parameter_priority", *queryset.query.order_by)
+        return queryset
 
 
 class WeightFractionUnitAutocompleteView(UnitAutocompleteView):
