@@ -108,6 +108,101 @@ class UnitAutocompleteViewTestCase(ViewWithPermissionsTestCase):
 # ----------------------------------------------------------------------------------------------------------------------
 
 
+class UnitAutocompleteParameterTestCase(ViewWithPermissionsTestCase):
+    def get_units(self, parameter=None, **params):
+        if parameter is not None:
+            params["f"] = f"'parameter__operating_parameter={parameter}'"
+        response = self.client.get(reverse("unit-autocomplete"), params)
+        self.assertEqual(response.status_code, 200)
+        return [result["id"] for result in response.json()["results"]]
+
+    def test_known_parameters_prioritize_relevant_units_without_filtering(self):
+        param_units = (
+            ("temperature", {"name": "Celsius", "symbol": "degC"}),
+            ("pressure", {"name": "Pressure unit", "symbol": "kPa"}),
+            ("residence_time", {"name": "Hour", "symbol": "h"}),
+            ("throughput", {"name": "Throughput unit", "symbol": "m³/h"}),
+            ("energy_demand", {"name": "Energy unit", "symbol": "kWh/kg"}),
+            ("yield", {"name": "Percent", "symbol": "%"}),
+            ("ph", {"name": "Unitless", "dimensionless": True}),
+        )
+        units = [
+            (
+                parameter,
+                Unit.objects.create(publication_status="published", **fields).pk,
+            )
+            for parameter, fields in param_units
+        ]
+        default_order = self.get_units()
+        for parameter, unit_id in units:
+            with self.subTest(parameter=parameter):
+                self.assertIn(unit_id, default_order)
+                self.assertEqual(
+                    self.get_units(parameter),
+                    [unit_id, *(pk for pk in default_order if pk != unit_id)],
+                )
+
+    def test_no_parameter_custom_and_unknown_keep_default_order(self):
+        Unit.objects.create(name="Celsius", symbol="°C", publication_status="published")
+        Unit.objects.create(name="Ampere", symbol="A", publication_status="published")
+        default_order = self.get_units()
+        for parameter in ("", "custom", "unknown", "en"):
+            with self.subTest(parameter=parameter):
+                self.assertEqual(self.get_units(parameter), default_order)
+
+    def test_residence_time_does_not_promote_ampere(self):
+        ampere = Unit.objects.create(
+            name="Ampere", symbol="A", publication_status="published"
+        )
+        hour = Unit.objects.create(
+            name="Hour", symbol="h", publication_status="published"
+        )
+        self.assertEqual(self.get_units("residence_time")[:2], [hour.pk, ampere.pk])
+
+    def test_specific_energy_ranks_before_absolute_energy_and_other_units(self):
+        ampere = Unit.objects.create(
+            name="Ampere", symbol="A", publication_status="published"
+        )
+        absolute = Unit.objects.create(
+            name="Gigajoule", symbol="GJ", publication_status="published"
+        )
+        specific = Unit.objects.create(
+            name="Kilowatt-hour per kilogram",
+            symbol="kWh/kg",
+            publication_status="published",
+        )
+        self.assertEqual(
+            self.get_units("energy_demand")[:3], [specific.pk, absolute.pk, ampere.pk]
+        )
+
+    def test_yield_promotes_weight_percent_by_symbol(self):
+        ampere = Unit.objects.create(
+            name="Ampere", symbol="A", publication_status="published"
+        )
+        weight_percent = Unit.objects.create(
+            name="wt%", symbol="percent", publication_status="published"
+        )
+        self.assertEqual(self.get_units("yield")[:2], [weight_percent.pk, ampere.pk])
+
+    def test_search_narrows_results_and_keeps_parameter_priority(self):
+        other = Unit.objects.create(
+            name="A test unit", symbol="kg", publication_status="published"
+        )
+        preferred = Unit.objects.create(
+            name="B test unit", symbol="degC", publication_status="published"
+        )
+        preferred_by_name = Unit.objects.create(
+            name="°C", symbol="test unit", publication_status="published"
+        )
+        private = Unit.objects.create(
+            name="Private test unit", symbol="K", publication_status="private"
+        )
+        Unit.objects.create(name="Kelvin", symbol="K", publication_status="published")
+        results = self.get_units("temperature", q="test unit")
+        self.assertEqual(results, [preferred.pk, preferred_by_name.pk, other.pk])
+        self.assertNotIn(private.pk, results)
+
+
 class UnitAutocompletePropertyFilterTestCase(ViewWithPermissionsTestCase):
     def test_filter_by_property_returns_only_allowed_units(self):
         allowed = Unit.objects.create(

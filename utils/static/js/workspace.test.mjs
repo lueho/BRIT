@@ -396,6 +396,62 @@ test("remote search sends encoded q with same-origin credentials and handles pag
     assert.equal(options[0].name, "Match 1");
 });
 
+test("dependent unit search uses its row's current parameter and allows an empty dependency", async () => {
+    const requests = [];
+    const fixture = setup(async (url) => {
+        requests.push(new URL(url));
+        return { ok: true, json: async () => ({ results: [] }) };
+    });
+    const { select } = remoteWidget(fixture, "name", "/units/autocomplete/");
+    const parameter = element({ value: "temperature" });
+    select.dataset.filterSource = "id_operating_parameters-1-parameter";
+    select.dataset.filterLookup = "parameter__operating_parameter";
+    fixture.document.getElementById = (id) => id === "id_operating_parameters-1-parameter" ? parameter : null;
+    await fixture.workspace.searchOptions(select, "");
+    parameter.value = "pressure";
+    await fixture.workspace.searchOptions(select, "bar");
+    parameter.value = "";
+    await fixture.workspace.searchOptions(select, "kg");
+    assert.deepEqual(requests.map((url) => url.searchParams.get("f")), [
+        "parameter__operating_parameter=temperature",
+        "parameter__operating_parameter=pressure",
+        null,
+    ]);
+});
+
+test("unit suggestions refresh on focus without clearing the selected unit", async () => {
+    let loads = [];
+    let clears = 0;
+    const fixture = setup(async () => ({
+        ok: true, json: async () => ({ results: [{ id: 5, name: "Celsius", symbol: "°C" }] }),
+    }));
+    const { select } = remoteWidget(fixture, "name", "/units/autocomplete/");
+    select.dataset.filterSource = "id_parameter";
+    select.dataset.filterLookup = "parameter__operating_parameter";
+    const parameter = element({ value: "temperature" });
+    fixture.document.getElementById = (id) => id === "id_parameter" ? parameter : null;
+    const config = fixture.workspace.autocompleteSettings(select);
+    assert.equal(config.hideSelected, true);
+    const instance = {
+        loadedSearches: {},
+        clearOptions() { clears += 1; },
+        load(query) { loads.push(query); },
+        inputValue() { return ""; },
+    };
+
+    config.onFocus.call(instance);
+    assert.equal(config.shouldLoad(""), true);
+    let results;
+    await config.load.call(instance, "", (options) => { results = options; });
+    assert.equal(results[0].symbol, "°C");
+    parameter.value = "custom";
+    config.onFocus.call(instance);
+    assert.equal(config.shouldLoad(""), false);
+    assert.deepEqual(loads, [""]);
+    assert.equal(clears, 3);
+    assert.equal(select.value, "9");
+});
+
 test("reference searches use label fields and escape labels instead of trusting result HTML", async () => {
     const fixture = setup(async () => ({ ok: true, json: async () => ({ results: [{ id: 42, label: '<img src=x onerror="attack()">', html: "unsafe" }] }) }));
     const { config, instance } = remoteWidget(fixture, "label", "/sources/autocomplete/");

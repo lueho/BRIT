@@ -10,6 +10,7 @@ from django_tomselect.forms import (
     TomSelectModelChoiceField,
     TomSelectModelMultipleChoiceField,
 )
+from django_tomselect.widgets import TomSelectModelWidget
 
 from bibliography.models import Author, Source
 from materials.models import Material
@@ -238,13 +239,29 @@ class ProcessMaterialInlineForm(forms.ModelForm):
         widgets = {"notes": forms.Textarea(attrs={"rows": 2})}
 
 
+OPERATING_PARAMETER_UNIT_FILTER = ("parameter", "operating_parameter")
+
+
+class OperatingParameterUnitWidget(TomSelectModelWidget):
+    def get_context(self, name, value, attrs=None):
+        self.template_name = TomSelectModelWidget.template_name
+        context = super().get_context(name, value, attrs)
+        self.template_name = "processes/includes/operating_parameter_unit_widget.html"
+        return context
+
+
+class OperatingParameterUnitChoiceField(TomSelectModelChoiceField):
+    widget_class = OperatingParameterUnitWidget
+
+
 class ProcessOperatingParameterInlineForm(forms.ModelForm):
-    unit = TomSelectModelChoiceField(
+    unit = OperatingParameterUnitChoiceField(
         queryset=Unit.objects.filter(publication_status="published"),
         required=False,
         config=TomSelectConfig(
             url="unit-autocomplete",
             label_field="name",
+            filter_by=OPERATING_PARAMETER_UNIT_FILTER,
         ),
         label="Unit",
     )
@@ -358,9 +375,19 @@ class ProcessParameterSectionForm(
     unit = QuerysetTomSelectModelChoiceField(
         queryset=Unit.objects.all(),
         required=False,
-        config=TomSelectConfig(url="unit-autocomplete"),
+        config=TomSelectConfig(
+            url="unit-autocomplete", filter_by=OPERATING_PARAMETER_UNIT_FILTER
+        ),
         label="Unit",
     )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "unit" in self.fields and "parameter" in self.fields:
+            field = self.fields["unit"]
+            source, lookup = field.widget.filter_by
+            field.workspace_filter_source = self[source].id_for_label
+            field.workspace_filter_lookup = f"{source}__{lookup}"
 
     class Meta(ProcessOperatingParameterInlineForm.Meta):
         fields = (

@@ -237,10 +237,16 @@
             const workspace = this;
             const valueField = select.dataset.valueField || "id";
             const labelField = select.dataset.labelField === "label" ? "label" : "name";
+            const { filterSource } = select.dataset;
+            const hasSuggestions = () => {
+                const parameter = workspace.autocompleteFilterValue(select);
+                return parameter && parameter !== "custom";
+            };
             return {
                 valueField,
                 labelField,
-                searchField: [labelField],
+                searchField: filterSource ? [] : [labelField],
+                ...(filterSource ? { hideSelected: true } : {}),
                 create: false,
                 loadThrottle: 300,
                 preload: false,
@@ -248,19 +254,39 @@
                 maxOptions: 15,
                 placeholder: "Type to search…",
                 plugins: select.multiple ? ["remove_button"] : ["clear_button"],
-                shouldLoad: (query) => query.trim().length > 0,
+                shouldLoad: (query) => query.trim().length > 0 || Boolean(hasSuggestions()),
+                onFocus() {
+                    if (!filterSource) return;
+                    const parameter = workspace.autocompleteFilterValue(select);
+                    if (this.unitParameter !== parameter) {
+                        this.unitParameter = parameter;
+                        this.clearOptions();
+                    }
+                    if (hasSuggestions()) this.load("");
+                },
                 render: {
                     option: (data, escape) => `<div>${escape(data[labelField])}</div>`,
                     item: (data, escape) => `<div>${escape(data[labelField])}</div>`,
                     not_loading: () => '<div class="no-results">Type to search for an existing entry.</div>',
                 },
                 async load(query, callback) {
-                    if (!query.trim()) {
+                    if (!query.trim() && !hasSuggestions()) {
                         callback([]);
                         return;
                     }
+                    const parameter = workspace.autocompleteFilterValue(select);
                     try {
-                        callback(await workspace.searchOptions(select, query));
+                        const options = await workspace.searchOptions(select, query);
+                        if (filterSource) {
+                            if (parameter !== workspace.autocompleteFilterValue(select) || query !== this.inputValue()) {
+                                if (this.loadedSearches) delete this.loadedSearches[query];
+                                callback([]);
+                                return;
+                            }
+                            this.clearOptions();
+                            this.loadedSearches[query] = true;
+                        }
+                        callback(options);
                     } catch (error) {
                         if (this.loadedSearches) delete this.loadedSearches[query];
                         callback([]);
@@ -269,6 +295,12 @@
                     }
                 },
             };
+        }
+
+        autocompleteFilterValue(select) {
+            const { filterSource } = select.dataset;
+            if (!filterSource) return "";
+            return document.getElementById(filterSource)?.value || "";
         }
 
         async searchOptions(select, query) {
@@ -283,6 +315,8 @@
             if (!select.dataset.autocompleteUrl || url.origin !== window.location.origin || !/^https?:$/.test(url.protocol) || url.username || url.password) throw new Error("Untrusted autocomplete endpoint");
             url.searchParams.set("q", query);
             url.searchParams.set("page", String(page));
+            const filterValue = this.autocompleteFilterValue(select);
+            if (filterValue) url.searchParams.append("f", `${select.dataset.filterLookup}=${filterValue}`);
             const response = await fetch(url.href, {
                 method: "GET",
                 credentials: "same-origin",

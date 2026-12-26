@@ -3290,22 +3290,6 @@ class UserCreatedObjectAutocompleteView(AutocompleteModelView):
             if not value:
                 continue
 
-            # Generic guard: skip obviously invalid values (e.g. the language code accidentally
-            # injected in the request) that would break lookups expecting an integer PK.
-            # Fail closed to avoid unintentionally broadening results.
-            if (
-                value
-                and isinstance(value, str)
-                and value.lower() in {"en-us", "en", "de", "fr"}
-            ):
-                logger.debug(
-                    "Invalid language code %s supplied for lookup %s – skipping this filter to "
-                    "avoid EmptyQuerySet and widget validation errors.",
-                    value,
-                    lookup,
-                )
-                return queryset.none()
-
             # Additional guard for *_id style lookups that require an integer value.
             if lookup.endswith("_id") and value and not value.isdigit():
                 logger.debug(
@@ -3324,4 +3308,7 @@ class UserCreatedObjectAutocompleteView(AutocompleteModelView):
         return queryset
 
     def filter_by_lookup(self, queryset, lookup, value):
+        # Reject language codes accidentally supplied as model lookup values.
+        if isinstance(value, str) and value.lower() in {"en-us", "en", "de", "fr"}:
+            return queryset.none()
         return queryset.filter(**{lookup: value})
