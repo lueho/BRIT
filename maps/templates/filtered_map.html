@@ -90,17 +90,17 @@
                                 <div class="w-100 small">
                                     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
                                         <strong id="coverage-status" role="status">Loading coverage…</strong>
-                                        <a href="{{ dataset.get_map_url }}" id="coverage-reset">Full extent</a>
+                                        <a href="{{ dataset.get_map_url|default:request.path }}" id="coverage-reset">Full extent</a>
                                     </div>
                                     <div id="coverage-legend" hidden>
                                         <div class="d-flex align-items-center flex-wrap gap-2 column-gap-3 my-1">
-                                            <span class="coverage-key coverage-empty">No records in this collection</span>
+                                            {% if dataset %}<span class="coverage-key coverage-empty">No records in this collection</span>{% endif %}
                                             <span class="coverage-key coverage-low">1–99</span>
                                             <span class="coverage-key coverage-mid">100–999</span>
                                             <span class="coverage-key coverage-high">1,000+</span>
                                         </div>
                                         <span class="text-body-secondary">
-                                            {{ coverage_record_count|floatformat:"0g" }} records in total.
+                                            {% if coverage_record_count %}{{ coverage_record_count|floatformat:"0g" }} records in total.{% endif %}
                                             Coverage can be partial within each cell. Zoom in to see individual records.
                                         </span>
                                     </div>
@@ -256,7 +256,7 @@
     }
     
     window.onload = () => {
-        loadMap(mapConfig);
+        {% block map_init %}loadMap(mapConfig);{% endblock map_init %}
     };
     </script>
 {% endblock javascript %}

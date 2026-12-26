@@ -20,18 +20,62 @@ function coverageGrid(overview, zoom) {
 function createPointCoverage(map, config, renderer) {
     const status = document.getElementById('coverage-status');
     const legend = document.getElementById('coverage-legend');
+    const total = document.getElementById('coverage-total');
+    const browse = document.getElementById('coverage-browse');
+    const locationPicker = browse?.querySelector('select');
     const palette = getComputedStyle(legend);
     const color = level => palette.getPropertyValue(`--coverage-${level}`).trim();
     const colors = {low: color('low'), mid: color('mid'), high: color('high')};
     const layer = L.layerGroup().addTo(map);
+    // Keep selected cells and popups clear of the zoom controls, scale and attribution.
+    const paddingTopLeft = [48, 8];
+    const paddingBottomRight = [16, 60];
     let overview;
     let request;
+    let recordRequest;
     let showingGrid = false;
     map.options.zoomSnap = 0.25;
+
+    // Canvas paths have no keyboard targets. Build the alternative controls
+    // from the current layers only when requested, never on every pan.
+    if (browse) {
+        const container = map.getContainer();
+        container.classList.add('brit-scroll-target');
+        const action = browse.querySelector('button');
+        browse.addEventListener('toggle', () => {
+            if (!browse.open) return;
+            action.textContent = showingGrid ? 'Zoom to cell' : 'View records';
+            const precision = showingGrid ? 4 : 6;
+            const options = layer.getLayers().map(item => {
+                const {lat, lng} = showingGrid ? item.getBounds().getCenter() : item.getLatLng();
+                const coordinates = `${lat.toFixed(precision)}, ${lng.toFixed(precision)}`;
+                return new Option(`${coordinates} · ${item.options.recordCount}`, layer.getLayerId(item));
+            });
+            locationPicker.replaceChildren(...options);
+        });
+        action.addEventListener('click', () => {
+            const item = layer.getLayer(locationPicker.value);
+            if (!item) return;
+            // Keep the controls below the sticky navigation when returning from the footer.
+            container.scrollIntoView({block: 'start', behavior: 'instant'});
+            if (showingGrid) {
+                container.focus({preventScroll: true});
+                // The count covers the entire cell, including trees near its edges.
+                map.fitBounds(item.getBounds(), {maxZoom: map.getZoom() + 3, paddingTopLeft, paddingBottomRight});
+            } else {
+                item.fire('click', {latlng: item.getLatLng(), focusPopup: true});
+            }
+        });
+    }
 
     function clear(message) {
         request?.abort();
         layer.clearLayers();
+        if (browse) {
+            browse.hidden = true;
+            browse.open = false;
+            locationPicker.replaceChildren();
+        }
         legend.hidden = true;
         showingGrid = false;
         status.textContent = message;
@@ -46,7 +90,7 @@ function createPointCoverage(map, config, renderer) {
             const fillColor = count < 100 ? colors.low : count < 1000 ? colors.mid : colors.high;
             L.rectangle(cell, {
                 renderer, color: fillColor, weight: 0.5, fillOpacity: 0.88, smoothFactor: 0,
-                bubblingMouseEvents: false,
+                bubblingMouseEvents: false, recordCount: count,
             }).bindTooltip(`${count.toLocaleString()} ${count === 1 ? 'record' : 'records'} · Zoom in`)
                 .on('click', event => map.setView(event.latlng, Math.min(map.getZoom() + 3, map.getMaxZoom())))
                 .addTo(layer);
@@ -54,25 +98,48 @@ function createPointCoverage(map, config, renderer) {
         status.textContent = visible ? `Records per ${1 / scale}° cell` : 'No records in this view';
         legend.hidden = false;
         showingGrid = true;
+        if (browse) browse.hidden = !visible;
     }
 
     function coveragePopup(latlng) {
         const size = map.getSize();
-        // Reserve the left edge for zoom, the bottom for scale and attribution,
-        // and 48px on each axis for Leaflet's margins, wrapper and tip.
-        const left = 48, right = 16, top = 8, bottom = 60;
+        // Reserve another 48px on each axis for Leaflet's margins, wrapper and tip.
+        const [left, top] = paddingTopLeft;
+        const [right, bottom] = paddingBottomRight;
         const maxWidth = Math.min(360, size.x - left - right - 48);
         return L.popup({
             className: 'coverage-popup',
             minWidth: Math.min(180, maxWidth),
             maxWidth,
             maxHeight: Math.min(350, size.y - top - bottom - 48),
-            autoPanPaddingTopLeft: [left, top],
-            autoPanPaddingBottomRight: [right, bottom],
+            autoPanPaddingTopLeft: paddingTopLeft,
+            autoPanPaddingBottomRight: paddingBottomRight,
         }).setLatLng(latlng);
     }
 
-    function showRecords(latlng, ids) {
+    async function recordContent(id) {
+        if (!config.inventoryRecords) {
+            const url = buildUrl(config.featuresLayerGeometriesUrl, {[config.featuresIdParam]: id});
+            const {features} = await fetchData(url);
+            return [buildFeaturePopupContent(features[0], config.featuresPopupFields)];
+        }
+
+        recordRequest?.abort();
+        recordRequest = new AbortController();
+        const url = new URL(config.coverageUrl, window.location.origin);
+        url.searchParams.set('record', id);
+        const record = await fetchCoverage(url, recordRequest.signal);
+        if (!record) return;
+        const heading = document.createElement('strong');
+        heading.className = 'text-break';
+        heading.textContent = record.inventory;
+        const link = document.createElement('a');
+        link.href = record.detailsUrl;
+        link.textContent = 'View details';
+        return [heading, buildFeaturePopupContent(record, record.fields), link];
+    }
+
+    function showRecords(latlng, ids, focusPopup) {
         const content = document.createElement('div');
         content.className = 'd-flex flex-column h-100';
         const details = document.createElement('div');
@@ -85,23 +152,23 @@ function createPointCoverage(map, config, renderer) {
             selected = id;
             details.textContent = 'Loading record…';
             try {
-                const url = buildUrl(config.featuresLayerGeometriesUrl, {[config.featuresIdParam]: id});
-                const {features} = await fetchData(url);
-                if (selected !== id) return;
-                details.replaceChildren(buildFeaturePopupContent(features[0], config.featuresPopupFields));
-            } catch {
-                if (selected !== id) return;
+                const nodes = await recordContent(id);
+                if (!nodes || selected !== id) return;
+                details.replaceChildren(...nodes);
+            } catch (error) {
+                if (selected !== id || error.name === 'AbortError') return;
                 details.textContent = 'Could not load this record.';
             }
             // Leaflet detaches the popup content while resizing it.
-            const restoreFocus = picker && document.activeElement === picker;
+            const active = document.activeElement;
             popup.update();
             details.scrollTop = 0;
-            if (restoreFocus) picker.focus({preventScroll: true});
+            if (active && (active === picker || active === details)) active.focus({preventScroll: true});
         }
 
         if (picker) {
-            ids.sort((a, b) => a - b);
+            if (config.inventoryRecords) ids.sort();
+            else ids.sort((a, b) => a - b);
             picker.className = 'form-select form-select-sm mb-2 flex-shrink-0';
             picker.setAttribute('aria-label', 'Records at this location');
             ids.forEach((id, index) => {
@@ -116,56 +183,84 @@ function createPointCoverage(map, config, renderer) {
         content.append(details);
         showRecord(String(ids[0]));
         popup.openOn(map);
+        if (focusPopup) {
+            details.tabIndex = -1;
+            (picker || details).focus({preventScroll: true});
+        }
     }
 
     function drawPoints(points) {
         const locations = new Map();
-        for (const [lng, lat, id] of points) {
+        for (const [lng, lat, id, dataset] of points) {
             const key = `${lng},${lat}`;
             if (!locations.has(key)) locations.set(key, {lat, lng, ids: []});
-            locations.get(key).ids.push(id);
+            locations.get(key).ids.push(config.inventoryRecords ? `${dataset}:${id}` : id);
         }
         for (const {lat, lng, ids} of locations.values()) {
             const marker = L.circleMarker([lat, lng], {
                 renderer, radius: ids.length > 1 ? 7 : 5, color: '#fff', weight: 1,
-                fillColor: colors.mid, fillOpacity: 0.95, bubblingMouseEvents: false,
+                fillColor: colors.mid, fillOpacity: 0.95, bubblingMouseEvents: false, recordCount: ids.length,
             });
             if (ids.length > 1) marker.bindTooltip(`${ids.length} records at this location`);
-            marker.on('click', event => showRecords(event.latlng, ids)).addTo(layer);
+            marker.on('click', event => showRecords(event.latlng, ids, event.focusPopup)).addTo(layer);
         }
+        if (browse) browse.hidden = !points.length;
         status.textContent = points.length
             ? `${points.length.toLocaleString()} ${points.length === 1 ? 'record' : 'records'} in this view`
             : 'No records in this view';
     }
 
-    async function load(url) {
+    async function fetchCoverage(url, signal, method = 'GET') {
+        const response = await fetch(url, {method, signal, cache: 'no-store'});
+        if (signal.aborted) return;
+        if (config.inventoryRecords && response.status === 409) {
+            // A new inventory needs its own credits. Stop moveend from
+            // restoring the old overview while waiting for a page reload.
+            hide();
+            document.getElementById('inventories').remove();
+            document.getElementById('coverage-notices')?.remove();
+            status.textContent = 'Published inventories changed.';
+            document.getElementById('coverage-reset').textContent = 'Reload map';
+            return;
+        }
+        if (!response.ok) throw new Error('Coverage unavailable');
+        if (method === 'HEAD') return true;
+        const data = await response.json();
+        if (!signal.aborted) return data;
+    }
+
+    async function load(url, method) {
         request = new AbortController();
         const {signal} = request;
         try {
-            const response = await fetch(url, {signal, cache: 'no-store'});
-            if (!response.ok) throw new Error('Coverage unavailable');
-            const data = await response.json();
-            if (!signal.aborted) return data;
+            return await fetchCoverage(url, signal, method);
         } catch {
             if (!signal.aborted) status.textContent = 'Could not load coverage. Reload the map to retry.';
         }
     }
 
-    async function refresh() {
+    async function refresh(revalidate = true) {
         clear('Loading records…');
         const bounds = map.getBounds();
         const zoom = map.getZoom();
+        const url = new URL(config.coverageUrl, window.location.origin);
         if (zoom >= 13 && bounds.getEast() - bounds.getWest() <= 0.5
             && bounds.getNorth() - bounds.getSouth() <= 0.5) {
-            const url = new URL(config.coverageUrl, window.location.origin);
             url.searchParams.set('bbox', bounds.toBBoxString());
             const data = await load(url);
             if (!data) return;
             if (data.points) drawPoints(data.points);
             else drawGrid(data, bounds);
         } else {
+            // The browser can reuse a grid only while the same inventories
+            // and credits are public. The initial GET checked this already.
+            if (config.inventoryRecords && revalidate && !await load(url, 'HEAD')) return;
             drawGrid(coverageGrid(overview, zoom), bounds);
         }
+    }
+
+    function onVisible() {
+        if (!document.hidden) refresh();
     }
 
     async function show(fitted) {
@@ -173,6 +268,10 @@ function createPointCoverage(map, config, renderer) {
         const data = await load(new URL(config.coverageUrl, window.location.origin));
         if (!data) return;
         overview = data;
+        if (total) {
+            const n = overview.cells.reduce((sum, cell) => sum + cell[2], 0);
+            total.textContent = `${n.toLocaleString()} ${n === 1 ? 'record' : 'records'}`;
+        }
         if (!fitted && overview.cells.length) {
             const bounds = L.latLngBounds([]);
             for (const [x, y] of overview.cells) {
@@ -182,11 +281,20 @@ function createPointCoverage(map, config, renderer) {
             map.fitBounds(bounds, fitBoundsOptions(bounds));
         }
         map.on('moveend', refresh);
-        await refresh();
+        if (config.inventoryRecords) {
+            map.on('click', showGap);
+            document.addEventListener('visibilitychange', onVisible);
+        }
+        await refresh(false);
     }
 
     function hide() {
+        recordRequest?.abort();
         map.off('moveend', refresh);
+        if (config.inventoryRecords) {
+            map.off('click', showGap);
+            document.removeEventListener('visibilitychange', onVisible);
+        }
         map.closePopup();
         clear(config.loadFeatures ? 'Filtered records' : 'Loading coverage…');
     }

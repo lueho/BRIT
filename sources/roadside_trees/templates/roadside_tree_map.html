@@ -1,0 +1,50 @@
+{% extends "filtered_map.html" %}
+
+{% block map_card_footer %}
+    <div class="w-100">
+        {{ block.super }}
+        {% if notices %}
+            <div id="coverage-notices" class="small text-break border-top mt-2 pt-2">
+                {% for notice in notices %}<div>{{ notice }}</div>{% endfor %}
+            </div>
+        {% endif %}
+        <details id="coverage-browse" class="small mt-2" hidden>
+            <summary>Browse locations in this view</summary>
+            <label for="coverage-location" class="mt-2 mb-1">Latitude, longitude · records</label>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <select id="coverage-location" class="form-select form-select-sm w-auto mw-100"></select>
+                <button type="button" class="btn btn-sm btn-outline-primary">View records</button>
+            </div>
+        </details>
+    </div>
+{% endblock map_card_footer %}
+
+{% block user_actions %}
+    <section id="inventories" class="card shadow brit-scroll-target" aria-labelledby="inventory-heading">
+        <div class="card-body">
+            <h5 class="card-title" id="inventory-heading">Published inventories ({{ inventories|length }})</h5>
+            {% if inventories %}
+                <p class="mb-1 fw-semibold" id="coverage-total"></p>
+                <p class="small text-body-secondary mb-0">
+                    Surveys can overlap or cover different years. Blank areas have no published records.
+                </p>
+            {% else %}
+                <p class="mb-0">No published roadside-tree inventories are available.</p>
+            {% endif %}
+        </div>
+        <ul class="list-group list-group-flush small coverage-inventories">
+            {% for dataset in inventories %}
+                <li class="list-group-item text-break">
+                    <a class="fw-semibold d-block" href="{{ dataset.get_map_url }}">
+                        {% if dataset.model_name == "HamburgRoadsideTrees" %}Hamburg{% else %}{{ dataset.name }}{% endif %}
+                    </a>
+                    <a href="{{ dataset.get_credits_url|default:dataset.get_absolute_url }}">Sources and reuse</a>
+                </li>
+            {% endfor %}
+        </ul>
+    </section>
+{% endblock user_actions %}
+
+{% block map_init %}
+    createPointCoverage(map, mapConfig, L.canvas({padding: 0.5})).show(false);
+{% endblock map_init %}

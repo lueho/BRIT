@@ -6,6 +6,13 @@
     flex-wrap: wrap;
 }
 
+@media (min-width: 768px) {
+    .coverage-inventories {
+        max-height: 55vh;
+        overflow-y: auto;
+    }
+}
+
 .coverage-map .map-card-body {
     container: coverage / inline-size;
 }

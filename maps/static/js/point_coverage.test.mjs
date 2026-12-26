@@ -157,3 +157,146 @@ test("shared locations offer each record once and ignore stale record responses"
     assert.equal(popup.content.children.length, 1);
     assert.deepEqual(popup.content.children[0].children, [3]);
 });
+
+test("inventory records with the same local ID stay distinct and a publication change clears the map", async () => {
+    const locations = {
+        options: [],
+        replaceChildren(...options) { this.options = options; this.value = options[0]?.value; },
+    };
+    const open = {addEventListener(type, fn) { this[type] = fn; }};
+    const browse = {
+        hidden: true,
+        querySelector: selector => selector === "select" ? locations : open,
+        addEventListener(type, fn) { this[type] = fn; },
+    };
+    const elements = {
+        "coverage-status": {}, "coverage-legend": {}, "coverage-total": {},
+        "coverage-browse": browse,
+        "coverage-reset": {textContent: "Full extent"},
+        "inventories": {remove() { delete elements.inventories; }},
+        "coverage-notices": {remove() { delete elements["coverage-notices"]; }},
+    };
+    const requests = [];
+    const markers = [];
+    const popup = {
+        setLatLng() { return this; },
+        setContent(content) { this.content = content; return this; },
+        openOn() {}, update() {},
+    };
+    const map = {
+        options: {}, on(type, fn) { this[type] = fn; }, off(type) { delete this[type]; },
+        closePopup() { popup.content = null; },
+        getZoom: () => 12, getSize: () => ({x: 270, y: 300}),
+        getContainer() { return this; },
+        classList: new Set(),
+        focus(options) { this.focusOptions = options; },
+        scrollIntoView(options) { this.scrollOptions = options; },
+        setView() { assert.fail("A fixed zoom crops the selected cell on a short map"); },
+        fitBounds(bounds, options) { this.fitted = bounds; this.fitOptions = options; },
+        getMaxZoom: () => 19,
+        getBounds: () => ({
+            intersects: () => true,
+            getWest: () => 9, getEast: () => 9.1, getSouth: () => 53, getNorth: () => 53.1,
+            toBBoxString: () => "9,53,9.1,53.1",
+        }),
+    };
+    const context = vm.createContext({
+        AbortController, URL, window: {location: {origin: "https://example.com"}},
+        Option: class { constructor(text, value) { this.text = text; this.value = String(value); } },
+        document: {
+            getElementById: id => elements[id],
+            addEventListener(type, fn) { this[type] = fn; },
+            removeEventListener(type) { delete this[type]; },
+            createElement: tagName => ({
+                tagName, children: [], setAttribute() {},
+                focus() { context.document.activeElement = this; },
+                addEventListener(type, fn) { this[type] = fn; },
+                append(...items) { this.children.push(...items); },
+                replaceChildren(...items) { this.children = items; },
+            }),
+        },
+        getComputedStyle: () => ({getPropertyValue: () => "#123456"}),
+        L: {
+            layerGroup: () => ({
+                addTo() { return this; }, clearLayers() { markers.length = 0; },
+                getLayers: () => markers, getLayerId: item => markers.indexOf(item),
+                getLayer: id => markers[id],
+            }),
+            latLngBounds: (sw, ne) => ({sw, ne, getCenter: () => ({lat: 53.005, lng: 9.005})}),
+            rectangle: (bounds, options) => ({...shape(), options, getBounds: () => bounds}),
+            circleMarker: ([lat, lng], options) => ({...shape(), options, getLatLng: () => ({lat, lng})}),
+            popup: () => popup,
+        },
+        fetch: async (url, options) => {
+            const params = url.searchParams;
+            requests.push([params.get("revision"), params.get("record"), options.cache]);
+            const id = params.get("record");
+            const data = id ? {inventory: "Survey " + id, detailsUrl: "/trees/" + id}
+                : params.has("bbox") ? {points: [[9, 53, 1, 3], [9, 53, 1, 7]]}
+                    : {scale: 100, cells: [[900, 5300, 2]]};
+            return {ok: true, json: async () => data};
+        },
+        buildFeaturePopupContent: record => record.inventory,
+    });
+    function shape() {
+        return {
+            bindTooltip() { return this; },
+            on(type, fn) { this[type] = fn; return this; },
+            fire(type, event) { this[type](event); },
+            addTo() { markers.push(this); },
+        };
+    }
+    vm.runInContext(source, context);
+    const config = {coverageUrl: "/coverage/?revision=abc", inventoryRecords: true};
+    await context.createPointCoverage(map, config).show(true);
+    assert.equal(browse.hidden, false);
+    assert.equal(locations.options.length, 0);
+    browse.open = true;
+    browse.toggle();
+    assert.equal(locations.options[0].text, "53.0050, 9.0050 · 2");
+    open.click();
+    assert.equal(map.focusOptions.preventScroll, true);
+    assert.ok(map.classList.has("brit-scroll-target"));
+    assert.equal(map.scrollOptions.block, "start");
+    // At zoom 15 this cell is taller than the map. Both trees are at its southwest corner.
+    assert.deepEqual([...map.fitted.sw], [53, 9]);
+    assert.deepEqual([...map.fitted.ne], [53.01, 9.01]);
+    assert.equal(map.fitOptions.maxZoom, 15);
+    assert.ok(map.fitOptions.paddingBottomRight[1] >= 48);
+    map.getZoom = () => 14;
+    await map.moveend();
+    assert.equal(markers.length, 1);
+    assert.equal(locations.options.length, 0);
+    browse.open = true;
+    browse.toggle();
+    assert.equal(locations.options.length, 1);
+    assert.equal(locations.options[0].text, "53.000000, 9.000000 · 2");
+    open.click();
+    const [picker, details] = popup.content.children;
+    assert.equal(context.document.activeElement, picker);
+    assert.deepEqual(picker.children.map(item => item.value), ["3:1", "7:1"]);
+    picker.value = "7:1";
+    picker.change();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requests.slice(-2), [["abc", "3:1", "no-store"], ["abc", "7:1", "no-store"]]);
+    assert.equal(details.children[0].textContent, "Survey 7:1");
+    assert.equal(details.children.at(-1).href, "/trees/7:1");
+    assert.match(elements["coverage-total"].textContent, /2 records/);
+    map.getZoom = () => 10;
+    context.fetch = async (url, options) => {
+        requests.push([options.method, options.cache, url.searchParams.get("revision")]);
+        return {ok: false, status: 409};
+    };
+    await map.moveend();
+    assert.deepEqual(requests.at(-1), ["HEAD", "no-store", "abc"]);
+    assert.equal(markers.length, 0);
+    assert.equal(browse.hidden, true);
+    assert.equal(locations.options.length, 0);
+    assert.equal(popup.content, null);
+    assert.equal(map.moveend, undefined);
+    assert.equal(context.document.visibilitychange, undefined);
+    assert.match(elements["coverage-status"].textContent, /changed/);
+    assert.equal(elements.inventories, undefined);
+    assert.equal(elements["coverage-notices"], undefined);
+    assert.equal(elements["coverage-reset"].textContent, "Reload map");
+});
