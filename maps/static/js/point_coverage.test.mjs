@@ -159,8 +159,19 @@ test("shared locations offer each record once and ignore stale record responses"
 });
 
 test("inventory records with the same local ID stay distinct and a publication change clears the map", async () => {
+    const locations = {
+        options: [],
+        replaceChildren(...options) { this.options = options; this.value = options[0]?.value; },
+    };
+    const open = {addEventListener(type, fn) { this[type] = fn; }};
+    const browse = {
+        hidden: true,
+        querySelector: selector => selector === "select" ? locations : open,
+        addEventListener(type, fn) { this[type] = fn; },
+    };
     const elements = {
         "coverage-status": {}, "coverage-legend": {}, "coverage-total": {},
+        "coverage-browse": browse,
         "coverage-reset": {textContent: "Full extent"},
         "inventories": {remove() { delete elements.inventories; }},
         "coverage-notices": {remove() { delete elements["coverage-notices"]; }},
@@ -175,20 +186,29 @@ test("inventory records with the same local ID stay distinct and a publication c
     const map = {
         options: {}, on(type, fn) { this[type] = fn; }, off(type) { delete this[type]; },
         closePopup() { popup.content = null; },
-        getZoom: () => 16, getSize: () => ({x: 480, y: 640}),
+        getZoom: () => 9, getSize: () => ({x: 480, y: 640}),
+        getContainer() { return this; },
+        classList: new Set(),
+        focus(options) { this.focusOptions = options; },
+        scrollIntoView(options) { this.scrollOptions = options; },
+        setView(center, zoom) { this.center = center; this.zoom = zoom; },
+        getMaxZoom: () => 19,
         getBounds: () => ({
+            intersects: () => true,
             getWest: () => 9, getEast: () => 9.1, getSouth: () => 53, getNorth: () => 53.1,
             toBBoxString: () => "9,53,9.1,53.1",
         }),
     };
     const context = vm.createContext({
         AbortController, URL, window: {location: {origin: "https://example.com"}},
+        Option: class { constructor(text, value) { this.text = text; this.value = String(value); } },
         document: {
             getElementById: id => elements[id],
             addEventListener(type, fn) { this[type] = fn; },
             removeEventListener(type) { delete this[type]; },
             createElement: tagName => ({
                 tagName, children: [], setAttribute() {},
+                focus() { context.document.activeElement = this; },
                 addEventListener(type, fn) { this[type] = fn; },
                 append(...items) { this.children.push(...items); },
                 replaceChildren(...items) { this.children = items; },
@@ -196,11 +216,14 @@ test("inventory records with the same local ID stay distinct and a publication c
         },
         getComputedStyle: () => ({getPropertyValue: () => "#123456"}),
         L: {
-            layerGroup: () => ({addTo() { return this; }, clearLayers() { markers.length = 0; }}),
-            circleMarker: () => ({
-                bindTooltip() {}, on(type, fn) { this[type] = fn; return this; },
-                addTo() { markers.push(this); },
+            layerGroup: () => ({
+                addTo() { return this; }, clearLayers() { markers.length = 0; },
+                getLayers: () => markers, getLayerId: item => markers.indexOf(item),
+                getLayer: id => markers[id],
             }),
+            latLngBounds: () => ({getCenter: () => ({lat: 53.005, lng: 9.005})}),
+            rectangle: (bounds, options) => ({...shape(), options, getBounds: () => bounds}),
+            circleMarker: ([lat, lng], options) => ({...shape(), options, getLatLng: () => ({lat, lng})}),
             popup: () => popup,
         },
         fetch: async (url, options) => {
@@ -214,12 +237,39 @@ test("inventory records with the same local ID stay distinct and a publication c
         },
         buildFeaturePopupContent: record => record.inventory,
     });
+    function shape() {
+        return {
+            bindTooltip() { return this; },
+            on(type, fn) { this[type] = fn; return this; },
+            fire(type, event) { this[type](event); },
+            addTo() { markers.push(this); },
+        };
+    }
     vm.runInContext(source, context);
     const config = {coverageUrl: "/coverage/?revision=abc", inventoryRecords: true};
     await context.createPointCoverage(map, config).show(true);
+    assert.equal(browse.hidden, false);
+    assert.equal(locations.options.length, 0);
+    browse.open = true;
+    browse.toggle();
+    assert.equal(locations.options[0].text, "53.0050, 9.0050 · 2");
+    open.click();
+    assert.equal(map.focusOptions.preventScroll, true);
+    assert.ok(map.classList.has("brit-scroll-target"));
+    assert.equal(map.scrollOptions.block, "start");
+    assert.equal(map.center.lat, 53.005);
+    assert.equal(map.zoom, 12);
+    map.getZoom = () => 16;
+    await map.moveend();
     assert.equal(markers.length, 1);
-    markers[0].click({latlng: [53, 9]});
+    assert.equal(locations.options.length, 0);
+    browse.open = true;
+    browse.toggle();
+    assert.equal(locations.options.length, 1);
+    assert.equal(locations.options[0].text, "53.000000, 9.000000 · 2");
+    open.click();
     const [picker, details] = popup.content.children;
+    assert.equal(context.document.activeElement, picker);
     assert.deepEqual(picker.children.map(item => item.value), ["3:1", "7:1"]);
     picker.value = "7:1";
     picker.change();
@@ -236,6 +286,8 @@ test("inventory records with the same local ID stay distinct and a publication c
     await map.moveend();
     assert.deepEqual(requests.at(-1), ["HEAD", "no-store", "abc"]);
     assert.equal(markers.length, 0);
+    assert.equal(browse.hidden, true);
+    assert.equal(locations.options.length, 0);
     assert.equal(popup.content, null);
     assert.equal(map.moveend, undefined);
     assert.equal(context.document.visibilitychange, undefined);

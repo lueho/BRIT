@@ -8,6 +8,14 @@
                 {% for notice in notices %}<div>{{ notice }}</div>{% endfor %}
             </div>
         {% endif %}
+        <details id="coverage-browse" class="small mt-2" hidden>
+            <summary>Browse locations in this view</summary>
+            <label for="coverage-location" class="mt-2 mb-1">Latitude, longitude · records</label>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <select id="coverage-location" class="form-select form-select-sm w-auto mw-100"></select>
+                <button type="button" class="btn btn-sm btn-outline-primary">View records</button>
+            </div>
+        </details>
     </div>
 {% endblock map_card_footer %}
 

@@ -21,6 +21,8 @@ function createPointCoverage(map, config, renderer) {
     const status = document.getElementById('coverage-status');
     const legend = document.getElementById('coverage-legend');
     const total = document.getElementById('coverage-total');
+    const browse = document.getElementById('coverage-browse');
+    const locationPicker = browse?.querySelector('select');
     const palette = getComputedStyle(legend);
     const color = level => palette.getPropertyValue(`--coverage-${level}`).trim();
     const colors = {low: color('low'), mid: color('mid'), high: color('high')};
@@ -31,9 +33,42 @@ function createPointCoverage(map, config, renderer) {
     let showingGrid = false;
     map.options.zoomSnap = 0.25;
 
+    // Canvas paths have no keyboard targets. Build the alternative controls
+    // from the current layers only when requested, never on every pan.
+    if (browse) {
+        const container = map.getContainer();
+        container.classList.add('brit-scroll-target');
+        const action = browse.querySelector('button');
+        const position = item => showingGrid ? item.getBounds().getCenter() : item.getLatLng();
+        browse.addEventListener('toggle', () => {
+            if (!browse.open) return;
+            action.textContent = showingGrid ? 'Zoom to cell' : 'View records';
+            const precision = showingGrid ? 4 : 6;
+            const options = layer.getLayers().map(item => {
+                const {lat, lng} = position(item);
+                const coordinates = `${lat.toFixed(precision)}, ${lng.toFixed(precision)}`;
+                return new Option(`${coordinates} · ${item.options.recordCount}`, layer.getLayerId(item));
+            });
+            locationPicker.replaceChildren(...options);
+        });
+        action.addEventListener('click', () => {
+            const item = layer.getLayer(locationPicker.value);
+            if (!item) return;
+            // Keep the controls below the sticky navigation when returning from the footer.
+            container.scrollIntoView({block: 'start', behavior: 'instant'});
+            if (showingGrid) container.focus({preventScroll: true});
+            item.fire('click', {latlng: position(item), focusPopup: true});
+        });
+    }
+
     function clear(message) {
         request?.abort();
         layer.clearLayers();
+        if (browse) {
+            browse.hidden = true;
+            browse.open = false;
+            locationPicker.replaceChildren();
+        }
         legend.hidden = true;
         showingGrid = false;
         status.textContent = message;
@@ -48,7 +83,7 @@ function createPointCoverage(map, config, renderer) {
             const fillColor = count < 100 ? colors.low : count < 1000 ? colors.mid : colors.high;
             L.rectangle(cell, {
                 renderer, color: fillColor, weight: 0.5, fillOpacity: 0.88, smoothFactor: 0,
-                bubblingMouseEvents: false,
+                bubblingMouseEvents: false, recordCount: count,
             }).bindTooltip(`${count.toLocaleString()} ${count === 1 ? 'record' : 'records'} · Zoom in`)
                 .on('click', event => map.setView(event.latlng, Math.min(map.getZoom() + 3, map.getMaxZoom())))
                 .addTo(layer);
@@ -56,6 +91,7 @@ function createPointCoverage(map, config, renderer) {
         status.textContent = visible ? `Records per ${1 / scale}° cell` : 'No records in this view';
         legend.hidden = false;
         showingGrid = true;
+        if (browse) browse.hidden = !visible;
     }
 
     function coveragePopup(latlng) {
@@ -96,7 +132,7 @@ function createPointCoverage(map, config, renderer) {
         return [heading, buildFeaturePopupContent(record, record.fields), link];
     }
 
-    function showRecords(latlng, ids) {
+    function showRecords(latlng, ids, focusPopup) {
         const content = document.createElement('div');
         content.className = 'd-flex flex-column h-100';
         const details = document.createElement('div');
@@ -117,10 +153,10 @@ function createPointCoverage(map, config, renderer) {
                 details.textContent = 'Could not load this record.';
             }
             // Leaflet detaches the popup content while resizing it.
-            const restoreFocus = picker && document.activeElement === picker;
+            const active = document.activeElement;
             popup.update();
             details.scrollTop = 0;
-            if (restoreFocus) picker.focus({preventScroll: true});
+            if (active && (active === picker || active === details)) active.focus({preventScroll: true});
         }
 
         if (picker) {
@@ -140,6 +176,10 @@ function createPointCoverage(map, config, renderer) {
         content.append(details);
         showRecord(String(ids[0]));
         popup.openOn(map);
+        if (focusPopup) {
+            details.tabIndex = -1;
+            (picker || details).focus({preventScroll: true});
+        }
     }
 
     function drawPoints(points) {
@@ -152,11 +192,12 @@ function createPointCoverage(map, config, renderer) {
         for (const {lat, lng, ids} of locations.values()) {
             const marker = L.circleMarker([lat, lng], {
                 renderer, radius: ids.length > 1 ? 7 : 5, color: '#fff', weight: 1,
-                fillColor: colors.mid, fillOpacity: 0.95, bubblingMouseEvents: false,
+                fillColor: colors.mid, fillOpacity: 0.95, bubblingMouseEvents: false, recordCount: ids.length,
             });
             if (ids.length > 1) marker.bindTooltip(`${ids.length} records at this location`);
-            marker.on('click', event => showRecords(event.latlng, ids)).addTo(layer);
+            marker.on('click', event => showRecords(event.latlng, ids, event.focusPopup)).addTo(layer);
         }
+        if (browse) browse.hidden = !points.length;
         status.textContent = points.length
             ? `${points.length.toLocaleString()} ${points.length === 1 ? 'record' : 'records'} in this view`
             : 'No records in this view';
