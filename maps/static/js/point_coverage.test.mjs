@@ -263,6 +263,11 @@ test("inventory records with the same local ID stay distinct and a publication c
     assert.deepEqual([...map.fitted.ne], [53.01, 9.01]);
     assert.equal(map.fitOptions.maxZoom, 15);
     assert.ok(map.fitOptions.paddingBottomRight[1] >= 48);
+    const keyboardFit = [map.fitted, map.fitOptions];
+    map.fitted = null;
+    map.fitOptions = null;
+    markers[0].fire("click", {latlng: [53.009, 9.009]});
+    assert.deepEqual([map.fitted, map.fitOptions], keyboardFit);
     map.getZoom = () => 14;
     await map.moveend();
     assert.equal(markers.length, 1);
