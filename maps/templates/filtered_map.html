@@ -16,7 +16,7 @@
 
 {% block content %}
     <div class="row{% if map_config.coverageUrl %} coverage-map gy-3{% endif %}">
-        <div class="col-md-9">
+        <div class="{% block map_column_class %}col-md-9{% endblock %}">
             {% block map_content %}
                 {% leaflet_js %}
                 {% leaflet_css %}
@@ -59,6 +59,7 @@
                                 {% endblock map_card_header_actions %}
                             </div>
                         </div>
+                        {% block map_card_toolbar %}{% endblock %}
                         {% if dataset %}
                             {% include "maps/partials/geodataset_credits_link.html" %}
                         {% endif %}
@@ -112,7 +113,7 @@
             {% endblock map_content %}
         </div>
 
-        <div class="col-md-3">
+        <div class="{% block sidebar_column_class %}col-md-3{% endblock %}">
             {% block user_actions %}
                 <div class="card shadow filter-sticky">
                     <div class="card-header p-0 border-0 bg-body-tertiary">

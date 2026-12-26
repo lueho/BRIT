@@ -56,14 +56,14 @@ def _viewport_condition(bounds, *, include_east):
     )
 
 
-def point_grid(relation, scale, bounds=None, *, by_dataset=False):
+def point_grid(relation, scale, bounds=None, *, by_dataset=False, relation_params=()):
     # Integer indices keep cells aligned across zooms and viewport changes.
     group = ", dataset_id" if by_dataset else ""
     sql = (
         "SELECT floor(ST_X(geom) * %s)::int, floor(ST_Y(geom) * %s)::int, "
         f"count(*){group} FROM {relation}"
     )
-    params = [scale, scale]
+    params = [scale, scale, *relation_params]
     if bounds:
         # Count whole cells even where the viewport cuts through one.
         west, south, east, north = bounds
@@ -97,7 +97,7 @@ def point_coverage(adapter, bbox):
     return point_viewport(relation, viewport_bounds(bbox))
 
 
-def point_viewport(relation, bounds, *, include_dataset=False):
+def point_viewport(relation, bounds, *, include_dataset=False, relation_params=()):
     if not relation:
         return {"points": []}
     condition, params = _viewport_condition(bounds, include_east=bounds[2] == 180)
@@ -105,7 +105,7 @@ def point_viewport(relation, bounds, *, include_dataset=False):
     with connection.cursor() as cursor:
         cursor.execute(
             f"SELECT ST_X(geom), ST_Y(geom), id{dataset} FROM {relation}{condition} LIMIT %s",
-            [*params, MAX_VIEWPORT_POINTS + 1],
+            [*relation_params, *params, MAX_VIEWPORT_POINTS + 1],
         )
         points = cursor.fetchall()
     if len(points) > MAX_VIEWPORT_POINTS:
@@ -116,5 +116,5 @@ def point_viewport(relation, bounds, *, include_dataset=False):
         scale = next(
             s for s in (DETAIL_SCALE, 500, 250, OVERVIEW_SCALE) if span * s <= 68
         )
-        return point_grid(relation, scale, bounds)
+        return point_grid(relation, scale, bounds, relation_params=relation_params)
     return {"points": points}
