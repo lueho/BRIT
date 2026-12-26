@@ -96,6 +96,7 @@ def _tree_profile(scenario, feedstock):
     measurements = ComponentMeasurement.objects.filter(
         sample__series=feedstock,
         group__name="Macro Components",
+        sample__timestep__isnull=False,
     ).select_related("sample__timestep__distribution", "component", "unit")
     composition = evaluator.CompositionSpec(
         tuple(

@@ -13,6 +13,7 @@ from materials.models import (
     Material,
     MaterialComponent,
     MaterialComponentGroup,
+    Sample,
     SampleSeries,
 )
 from sources.roadside_trees.inventory.algorithms import InventoryAlgorithms
@@ -184,6 +185,27 @@ class HamburgSeasonalComponentDistributionTestCase(TestCase):
         self.assertAlmostEqual(shares[(self.summer.id, leaves.id)], 0.00375)
         self.assertAlmostEqual(shares[(self.winter.id, wood.id)], 0.00375)
         self.assertAlmostEqual(shares[(self.winter.id, leaves.id)], 0.00125)
+
+    def test_unscheduled_samples_are_skipped(self):
+        wood = MaterialComponent.objects.create(name="Wood Chips")
+        leaves = MaterialComponent.objects.create(name="Leaves")
+        average = self.feedstock.samples.get(timestep__distribution__name="Average")
+        unscheduled = Sample.objects.create(
+            name="Unscheduled sample",
+            material=self.feedstock.material,
+            series=self.feedstock,
+            timestep=None,
+        )
+        self._measure(average, wood, 0.75)
+        self._measure(unscheduled, leaves, 0.25)
+
+        shares = self._shares()
+
+        self.assertEqual(
+            set(shares), {(self.summer.id, wood.id), (self.winter.id, wood.id)}
+        )
+        self.assertAlmostEqual(shares[(self.summer.id, wood.id)], 0.01125)
+        self.assertAlmostEqual(shares[(self.winter.id, wood.id)], 0.00375)
 
     def test_weight_fraction_units_are_converted_to_mass_fractions(self):
         wood = MaterialComponent.objects.create(name="Wood Chips")
