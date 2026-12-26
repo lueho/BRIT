@@ -12,7 +12,7 @@ from django.utils.html import escapejs
 
 from layer_manager.models import Layer
 from maps.models import Catchment, GeoDataset, Region
-from materials.models import Material
+from materials.models import Material, SampleSeries
 from utils.object_management.models import User
 from utils.object_management.views import (
     UserCreatedObjectAutocompleteView,
@@ -508,7 +508,9 @@ class GenericAlgorithmAddViewTestCase(TestCase):
             region=cls.region,
             catchment=catchment,
         )
-        cls.material = Material.objects.create(name="Gen Material")
+        cls.material = Material.objects.create(
+            name="Gen Material", publication_status="published"
+        )
         cls.feedstock = cls.material
         cls.point_dataset = GeoDataset.objects.create(
             name="Gen Points",
@@ -2881,7 +2883,9 @@ class ScenarioEnclosingRegionDatasetViewsTestCase(TestCase):
             region=municipality,
             catchment=catchment,
         )
-        cls.feedstock = Material.objects.create(name="Enc Material")
+        cls.feedstock = Material.objects.create(
+            name="Enc Material", publication_status="published"
+        )
         cls.country_dataset = GeoDataset.objects.create(
             name="Enc Country Points",
             region=country,
@@ -2934,4 +2938,229 @@ class ScenarioEnclosingRegionDatasetViewsTestCase(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(
             InventoryStream.objects.filter(scenario=self.scenario).exists()
+        )
+
+
+class ScenarioConfigurationPrivateFeedstockTests(TestCase):
+    """Posted feedstock and sample series ids must be resolved through the
+    requesting user's read visibility, so another user's private material
+    yields 404 before any scenario or shared algorithm write."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner_a = User.objects.create_user(username="private-material-owner")
+        cls.owner_b = User.objects.create_user(username="scenario-owner")
+        cls.owner_b.user_permissions.add(
+            Permission.objects.get(codename="change_scenario")
+        )
+        region = Region.objects.create(name="PF Region", publication_status="published")
+        catchment = Catchment.objects.create(
+            name="PF Catchment",
+            region=region,
+            parent_region=region,
+            publication_status="published",
+        )
+        cls.scenario = Scenario.objects.create(
+            name="PF Scenario", owner=cls.owner_b, region=region, catchment=catchment
+        )
+        cls.private_material = Material.objects.create(
+            name="Alice private draft", owner=cls.owner_a
+        )
+        cls.public_material = Material.objects.create(
+            name="Published material",
+            owner=cls.owner_a,
+            publication_status="published",
+        )
+        cls.private_series = SampleSeries.objects.create(
+            name="Alice private series",
+            material=cls.public_material,
+            owner=cls.owner_a,
+        )
+        cls.geodataset = GeoDataset.objects.create(
+            name="PF Points",
+            region=region,
+            model_name="NantesGreenhouses",
+            publication_status="published",
+        )
+        cls.algorithm = InventoryAlgorithm.objects.create(
+            name="PF Algorithm", geodataset=cls.geodataset
+        )
+        # Even when the private material is already linked to the shared
+        # algorithm, the scenario owner must not be able to reference it.
+        cls.algorithm.feedstocks.add(cls.public_material, cls.private_material)
+        cls.scenario.add_inventory_algorithm(cls.public_material, cls.algorithm)
+
+    def add_url(self):
+        return reverse("scenario-add-configuration", kwargs={"pk": self.scenario.pk})
+
+    def update_url(self):
+        return reverse(
+            "scenario-update-config",
+            kwargs={
+                "scenario_pk": self.scenario.pk,
+                "feedstock_pk": self.public_material.pk,
+                "algorithm_pk": self.algorithm.pk,
+            },
+        )
+
+    def generic_data(self, feedstock, **extra):
+        return {
+            "feedstock": feedstock.pk,
+            "geodataset": self.geodataset.pk,
+            "algorithm_choice": "generic:count_based_production",
+            "kwarg_name": ["unit_yield"],
+            "kwarg_value": ["1"],
+            "kwarg_unit": ["Mg / year"],
+            **extra,
+        }
+
+    def algorithm_data(self, feedstock, **extra):
+        return {
+            "feedstock": feedstock.pk,
+            "algorithm_choice": f"algo:{self.algorithm.pk}",
+            **extra,
+        }
+
+    def snapshot(self):
+        return (
+            set(
+                ScenarioInventoryConfiguration.objects.filter(
+                    scenario=self.scenario
+                ).values_list("pk", "feedstock_id", "inventory_algorithm_id")
+            ),
+            set(InventoryStream.objects.filter(scenario=self.scenario)),
+            set(self.algorithm.feedstocks.values_list("pk", flat=True)),
+        )
+
+    def assert_rejected(self, url, data, user=None):
+        before = self.snapshot()
+        if user is not None:
+            self.client.force_login(user)
+        response = self.client.post(url, data)
+        self.assertEqual(self.snapshot(), before)
+        return response
+
+    def test_generic_add_with_foreign_private_material_returns_404(self):
+        response = self.assert_rejected(
+            self.add_url(), self.generic_data(self.private_material), self.owner_b
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_algorithm_add_with_foreign_private_material_returns_404(self):
+        response = self.assert_rejected(
+            self.add_url(), self.algorithm_data(self.private_material), self.owner_b
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_update_with_foreign_private_material_returns_404(self):
+        response = self.assert_rejected(
+            self.update_url(),
+            {
+                "feedstock": self.private_material.pk,
+                "inventory_algorithm": self.algorithm.pk,
+            },
+            self.owner_b,
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_generic_add_with_foreign_private_sample_series_returns_404(self):
+        response = self.assert_rejected(
+            self.add_url(),
+            self.generic_data(
+                self.public_material, sample_series=self.private_series.pk
+            ),
+            self.owner_b,
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_algorithm_add_with_foreign_private_sample_series_returns_404(self):
+        response = self.assert_rejected(
+            self.add_url(),
+            self.algorithm_data(
+                self.public_material, sample_series=self.private_series.pk
+            ),
+            self.owner_b,
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_update_with_foreign_private_sample_series_returns_404(self):
+        response = self.assert_rejected(
+            self.update_url(),
+            {
+                "feedstock": self.public_material.pk,
+                "inventory_algorithm": self.algorithm.pk,
+                "sample_series": self.private_series.pk,
+            },
+            self.owner_b,
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_anonymous_posts_are_denied(self):
+        cases = [
+            (self.add_url(), self.generic_data(self.private_material)),
+            (self.add_url(), self.algorithm_data(self.private_material)),
+            (
+                self.update_url(),
+                {
+                    "feedstock": self.private_material.pk,
+                    "inventory_algorithm": self.algorithm.pk,
+                },
+            ),
+        ]
+        for url, data in cases:
+            with self.subTest(url=url, choice=data.get("algorithm_choice")):
+                response = self.assert_rejected(url, data)
+                self.assertEqual(response.status_code, 302)
+                self.assertIn("/users/login/", response["Location"])
+
+    def test_generic_add_with_published_material_succeeds(self):
+        self.client.force_login(self.owner_b)
+        response = self.client.post(
+            self.add_url(), self.generic_data(self.public_material)
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            InventoryStream.objects.filter(
+                scenario=self.scenario, material=self.public_material
+            ).exists()
+        )
+
+    def test_update_with_published_material_succeeds(self):
+        self.client.force_login(self.owner_b)
+        response = self.client.post(
+            self.update_url(),
+            {
+                "feedstock": self.public_material.pk,
+                "inventory_algorithm": self.algorithm.pk,
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            ScenarioInventoryConfiguration.objects.filter(
+                scenario=self.scenario,
+                feedstock=self.public_material,
+                inventory_algorithm=self.algorithm,
+            ).exists()
+        )
+
+    def test_material_owner_can_use_own_private_material(self):
+        own_scenario = Scenario.objects.create(
+            name="Own Scenario",
+            owner=self.owner_a,
+            region=self.scenario.region,
+            catchment=self.scenario.catchment,
+        )
+        self.owner_a.user_permissions.add(
+            Permission.objects.get(codename="change_scenario")
+        )
+        self.client.force_login(self.owner_a)
+        response = self.client.post(
+            reverse("scenario-add-configuration", kwargs={"pk": own_scenario.pk}),
+            self.algorithm_data(self.private_material),
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            ScenarioInventoryConfiguration.objects.filter(
+                scenario=own_scenario, feedstock=self.private_material
+            ).exists()
         )

@@ -57,7 +57,9 @@ class ScenarioConfigFixtures:
         cls.scenario = Scenario.objects.create(
             name="GW Scenario", owner=owner, region=cls.region, catchment=cls.catchment
         )
-        cls.feedstock = Material.objects.create(name="GW Feedstock")
+        cls.feedstock = Material.objects.create(
+            name="GW Feedstock", publication_status="published"
+        )
         cls.geodataset = GeoDataset.objects.create(
             name="GW GeoDataset",
             owner=owner,
