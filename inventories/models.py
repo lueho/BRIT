@@ -1027,7 +1027,7 @@ def _measurement_to_term(symbol, measurement):
     return Term(symbol, average, std, unit_str)
 
 
-def _measurement_fraction(measurement):
+def measurement_fraction(measurement):
     """Return a ComponentMeasurement average as a 0..1 mass fraction."""
     unit = getattr(measurement, "unit", None)
     if unit is not None and unit.is_weight_fraction:
@@ -1707,7 +1707,7 @@ class InventoryStream(ScenarioEvaluationInput):
             measurements.append(
                 CompositionMeasurementSpec(
                     component=m.component,
-                    fraction=_measurement_fraction(m),
+                    fraction=measurement_fraction(m),
                     timestep=ts,
                     distribution_id=dist.id if dist else None,
                     distribution_name=dist.name if dist else "",

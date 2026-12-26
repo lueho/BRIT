@@ -1,6 +1,6 @@
 from inventories import evaluator
 from inventories.algorithms import InventoryAlgorithmsBase, resolve_feedstock_series
-from inventories.models import Scenario
+from inventories.models import Scenario, measurement_fraction
 from maps.models import Catchment, GeoDataset
 from materials.models import ComponentMeasurement
 from sources.roadside_trees.models import HamburgRoadsideTrees
@@ -96,12 +96,12 @@ def _tree_profile(scenario, feedstock):
     measurements = ComponentMeasurement.objects.filter(
         sample__series=feedstock,
         group__name="Macro Components",
-    ).select_related("sample__timestep__distribution", "component")
+    ).select_related("sample__timestep__distribution", "component", "unit")
     composition = evaluator.CompositionSpec(
         tuple(
             evaluator.CompositionMeasurementSpec(
                 component=m.component,
-                fraction=m.average,
+                fraction=measurement_fraction(m),
                 timestep=m.sample.timestep,
                 distribution_id=m.sample.timestep.distribution_id,
                 distribution_name=m.sample.timestep.distribution.name,

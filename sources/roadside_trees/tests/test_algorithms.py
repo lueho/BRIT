@@ -19,6 +19,7 @@ from sources.roadside_trees.inventory.algorithms import InventoryAlgorithms
 from sources.roadside_trees.models import HamburgRoadsideTrees
 from sources.urban_green_spaces.models import HamburgGreenAreas
 from utils.object_management.models import User
+from utils.properties.models import Unit
 
 CATCHMENT_WKT = "MULTIPOLYGON(((9.9 53.4, 10.2 53.4, 10.2 53.7, 9.9 53.7, 9.9 53.4)))"
 
@@ -123,10 +124,14 @@ class HamburgSeasonalComponentDistributionTestCase(TestCase):
         HamburgRoadsideTrees.objects.create(geom=Point(10.0, 53.55, srid=4326))
         HamburgRoadsideTrees.objects.create(geom=Point(10.1, 53.55, srid=4326))
 
-    def _measure(self, sample, component, average):
+    def _measure(self, sample, component, average, **kwargs):
         Composition.objects.get_or_create(group=self.group, sample=sample)
         ComponentMeasurement.objects.create(
-            sample=sample, group=self.group, component=component, average=average
+            sample=sample,
+            group=self.group,
+            component=component,
+            average=average,
+            **kwargs,
         )
 
     def _shares(self):
@@ -179,6 +184,27 @@ class HamburgSeasonalComponentDistributionTestCase(TestCase):
         self.assertAlmostEqual(shares[(self.summer.id, leaves.id)], 0.00375)
         self.assertAlmostEqual(shares[(self.winter.id, wood.id)], 0.00375)
         self.assertAlmostEqual(shares[(self.winter.id, leaves.id)], 0.00125)
+
+    def test_weight_fraction_units_are_converted_to_mass_fractions(self):
+        wood = MaterialComponent.objects.create(name="Wood Chips")
+        leaves = MaterialComponent.objects.create(name="Leaves")
+        percent, _ = Unit.objects.get_or_create(name="%", defaults={"symbol": "%"})
+        g_per_kg, _ = Unit.objects.get_or_create(
+            name="g/kg", defaults={"symbol": "g/kg"}
+        )
+        average = self.feedstock.samples.get(timestep__distribution__name="Average")
+        self._measure(average, wood, 60, unit=percent)
+        self._measure(average, leaves, 400, unit=g_per_kg)
+
+        shares = self._shares()
+
+        for component, expected in ((wood, 0.012), (leaves, 0.008)):
+            with self.subTest(component=component.name):
+                self.assertAlmostEqual(
+                    shares[(self.summer.id, component.id)]
+                    + shares[(self.winter.id, component.id)],
+                    expected,
+                )
 
 
 class HamburgParkProductionTestCase(TestCase):
