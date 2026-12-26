@@ -43,14 +43,14 @@ def viewport_bounds(bbox):
     return west, south, east, north
 
 
-def _viewport_condition(bounds):
+def _viewport_condition(bounds, *, include_east):
     # The GiST operator narrows the search but uses float bounding boxes.
-    # Test the original coordinates too, with half-open edges so a point
-    # on a grid line belongs to exactly one viewport.
+    # Use half-open edges except at the last longitude in WGS84.
     west, south, east, north = bounds
+    east_operator = "<=" if include_east else "<"
     return (
         " WHERE geom && ST_MakeEnvelope(%s, %s, %s, %s, 4326)"
-        " AND ST_X(geom) >= %s AND ST_X(geom) < %s"
+        f" AND ST_X(geom) >= %s AND ST_X(geom) {east_operator} %s"
         " AND ST_Y(geom) >= %s AND ST_Y(geom) < %s",
         [*bounds, west, east, south, north],
     )
@@ -73,7 +73,8 @@ def point_grid(relation, scale, bounds=None, *, by_dataset=False):
                 math.floor(south * scale) / scale,
                 math.ceil(east * scale) / scale,
                 math.ceil(north * scale) / scale,
-            )
+            ),
+            include_east=east == 180,
         )
         sql += condition
         params.extend(edges)
@@ -99,7 +100,7 @@ def point_coverage(adapter, bbox):
 def point_viewport(relation, bounds, *, include_dataset=False):
     if not relation:
         return {"points": []}
-    condition, params = _viewport_condition(bounds)
+    condition, params = _viewport_condition(bounds, include_east=bounds[2] == 180)
     dataset = ", dataset_id" if include_dataset else ""
     with connection.cursor() as cursor:
         cursor.execute(

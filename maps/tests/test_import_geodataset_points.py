@@ -669,6 +669,44 @@ class ImportGeoDatasetPointsTests(PointBundleTestCase):
             with self.subTest(bbox=bbox):
                 self.assertEqual(self.client.get(url, {"bbox": bbox}).status_code, 400)
 
+    def test_published_collection_coverage_includes_longitude_180(self):
+        self.add_source("first", longitude=180)
+        self.add_source("second", longitude=179.9991)
+        self.manifest["collection"] = {
+            "region": "XY",
+            "name": "Combined",
+            "members": ["first", "second"],
+            "description": "Two surveys",
+        }
+        self.run_import()
+        collection = GeoDataset.objects.get(name="Combined")
+        reviewer = get_user_model().objects.create_superuser(username="reviewer")
+        perform_transition(self.owner, collection, "submit")
+        collection.refresh_from_db()
+        perform_transition(
+            reviewer,
+            collection,
+            "approve",
+            expected_revision=collection.content_revision,
+        )
+        url = reverse("geodataset-coverage", kwargs={"pk": collection.pk})
+
+        overview = self.client.get(url).json()
+        self.assertIn([18000, 5320, 1], overview["cells"])
+        viewport = self.client.get(url, {"bbox": "179.9995,53.19,180,53.21"})
+        self.assertEqual(viewport.json(), {"points": [[180, 53.2, 1]]})
+
+        with patch("maps.point_coverage.MAX_VIEWPORT_POINTS", 1):
+            dense = self.client.get(url, {"bbox": "179.99,53.19,180,53.21"}).json()
+        self.assertEqual(dense["scale"], 1000)
+        self.assertCountEqual(dense["cells"], [[179999, 53200, 1], [180000, 53200, 1]])
+
+        with patch("maps.point_coverage.MAX_VIEWPORT_POINTS", 0):
+            before_edge = self.client.get(
+                url, {"bbox": "179.99,53.19,179.9995,53.21"}
+            ).json()
+        self.assertEqual(before_edge, {"scale": 1000, "cells": [[179999, 53200, 1]]})
+
     def test_dense_viewport_falls_back_to_finer_cells_without_truncating(self):
         dataset = self.import_coverage_collection()
         self.client.force_login(self.owner)
