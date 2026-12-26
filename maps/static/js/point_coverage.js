@@ -36,6 +36,11 @@ function createPointCoverage(map, config, renderer) {
     let showingGrid = false;
     map.options.zoomSnap = 0.25;
 
+    function zoomToCell(bounds) {
+        // The count covers the entire cell, including trees near its edges.
+        map.fitBounds(bounds, {maxZoom: map.getZoom() + 3, paddingTopLeft, paddingBottomRight});
+    }
+
     // Canvas paths have no keyboard targets. Build the alternative controls
     // from the current layers only when requested, never on every pan.
     if (browse) {
@@ -60,8 +65,7 @@ function createPointCoverage(map, config, renderer) {
             container.scrollIntoView({block: 'start', behavior: 'instant'});
             if (showingGrid) {
                 container.focus({preventScroll: true});
-                // The count covers the entire cell, including trees near its edges.
-                map.fitBounds(item.getBounds(), {maxZoom: map.getZoom() + 3, paddingTopLeft, paddingBottomRight});
+                zoomToCell(item.getBounds());
             } else {
                 item.fire('click', {latlng: item.getLatLng(), focusPopup: true});
             }
@@ -92,7 +96,7 @@ function createPointCoverage(map, config, renderer) {
                 renderer, color: fillColor, weight: 0.5, fillOpacity: 0.88, smoothFactor: 0,
                 bubblingMouseEvents: false, recordCount: count,
             }).bindTooltip(`${count.toLocaleString()} ${count === 1 ? 'record' : 'records'} · Zoom in`)
-                .on('click', event => map.setView(event.latlng, Math.min(map.getZoom() + 3, map.getMaxZoom())))
+                .on('click', () => zoomToCell(cell))
                 .addTo(layer);
         }
         status.textContent = visible ? `Records per ${1 / scale}° cell` : 'No records in this view';
