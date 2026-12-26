@@ -2,6 +2,7 @@ from django.shortcuts import get_object_or_404
 from django.urls import reverse_lazy
 from django.views.generic import TemplateView
 
+from utils.object_management.policy import visible_queryset
 from utils.object_management.views import (
     OwnedObjectModelSelectOptionsView,
     PrivateObjectListView,
@@ -118,5 +119,8 @@ class PropertyUnitOptionsView(OwnedObjectModelSelectOptionsView):
         return self.object_list.first()
 
     def get_queryset(self):
-        obj = get_object_or_404(self.model, id=self.kwargs.get("pk"))
-        return obj.allowed_units.all()
+        user = self.request.user
+        obj = get_object_or_404(
+            visible_queryset(user, Property.objects.all()), pk=self.kwargs.get("pk")
+        )
+        return visible_queryset(user, obj.allowed_units.all())
