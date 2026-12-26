@@ -1,4 +1,4 @@
-"""Record presence for the immutable WGS84 collection views from point_import."""
+"""Grid counts and bounded viewport queries for WGS84 point relations."""
 
 import math
 import re
@@ -28,7 +28,7 @@ def is_point_collection(adapter):
     )
 
 
-def _viewport(bbox):
+def viewport_bounds(bbox):
     try:
         west, south, east, north = map(float, bbox.split(","))
     except ValueError as exc:
@@ -56,11 +56,12 @@ def _viewport_condition(bounds):
     )
 
 
-def _grid(relation, scale, bounds=None):
+def point_grid(relation, scale, bounds=None, *, by_dataset=False):
     # Integer indices keep cells aligned across zooms and viewport changes.
+    group = ", dataset_id" if by_dataset else ""
     sql = (
         "SELECT floor(ST_X(geom) * %s)::int, floor(ST_Y(geom) * %s)::int, "
-        f"count(*) FROM {relation}"
+        f"count(*){group} FROM {relation}"
     )
     params = [scale, scale]
     if bounds:
@@ -77,7 +78,7 @@ def _grid(relation, scale, bounds=None):
         sql += condition
         params.extend(edges)
     with connection.cursor() as cursor:
-        cursor.execute(sql + " GROUP BY 1, 2", params)
+        cursor.execute(sql + f" GROUP BY 1, 2{group}", params)
         return {"scale": scale, "cells": cursor.fetchall()}
 
 
@@ -89,17 +90,30 @@ def point_coverage(adapter, bbox):
         cache = caches[getattr(settings, "GEOJSON_CACHE", "default")]
         return cache.get_or_set(
             f"point-grid:{OVERVIEW_SCALE}:{adapter.runtime_configuration.relation_name}",
-            lambda: _grid(relation, OVERVIEW_SCALE),
+            lambda: point_grid(relation, OVERVIEW_SCALE),
         )
 
-    bounds = _viewport(bbox)
+    return point_viewport(relation, viewport_bounds(bbox))
+
+
+def point_viewport(relation, bounds, *, include_dataset=False):
+    if not relation:
+        return {"points": []}
     condition, params = _viewport_condition(bounds)
+    dataset = ", dataset_id" if include_dataset else ""
     with connection.cursor() as cursor:
         cursor.execute(
-            f"SELECT ST_X(geom), ST_Y(geom), id FROM {relation}{condition} LIMIT %s",
+            f"SELECT ST_X(geom), ST_Y(geom), id{dataset} FROM {relation}{condition} LIMIT %s",
             [*params, MAX_VIEWPORT_POINTS + 1],
         )
         points = cursor.fetchall()
     if len(points) > MAX_VIEWPORT_POINTS:
-        return _grid(relation, DETAIL_SCALE, bounds)
+        # Keep even a fully occupied viewport under 70 x 70 cells, allowing
+        # for rounding at both edges. A fixed 0.001° grid can exceed 250k.
+        west, south, east, north = bounds
+        span = max(east - west, north - south)
+        scale = next(
+            s for s in (DETAIL_SCALE, 500, 250, OVERVIEW_SCALE) if span * s <= 68
+        )
+        return point_grid(relation, scale, bounds)
     return {"points": points}

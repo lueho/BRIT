@@ -28,7 +28,7 @@ from maps.runtime_adapters import get_dataset_runtime_adapter
 from utils.object_management.services import perform_transition
 
 
-class ImportGeoDatasetPointsTests(TestCase):
+class PointBundleTestCase(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.owner = get_user_model().objects.create_user(username="operator")
@@ -106,6 +106,8 @@ class ImportGeoDatasetPointsTests(TestCase):
         )
         return output.getvalue()
 
+
+class ImportGeoDatasetPointsTests(PointBundleTestCase):
     def test_private_snapshot_exposes_only_configured_fields_and_retains_provenance(
         self,
     ):

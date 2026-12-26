@@ -41,6 +41,7 @@ plugin = SourceDomainPlugin(
         ),
     ),
     sitemap_items=(
+        "/sources/roadside_trees/map/all/",
         "/maps/hamburg/roadside_trees/map/",
         "/sources/roadside_trees/map/",
     ),

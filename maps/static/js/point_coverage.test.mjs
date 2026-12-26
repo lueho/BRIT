@@ -157,3 +157,90 @@ test("shared locations offer each record once and ignore stale record responses"
     assert.equal(popup.content.children.length, 1);
     assert.deepEqual(popup.content.children[0].children, [3]);
 });
+
+test("inventory records with the same local ID stay distinct and a publication change clears the map", async () => {
+    const elements = {
+        "coverage-status": {}, "coverage-legend": {}, "coverage-total": {},
+        "coverage-reset": {textContent: "Full extent"},
+        "inventories": {remove() { delete elements.inventories; }},
+        "coverage-notices": {remove() { delete elements["coverage-notices"]; }},
+    };
+    const requests = [];
+    const markers = [];
+    const popup = {
+        setLatLng() { return this; },
+        setContent(content) { this.content = content; return this; },
+        openOn() {}, update() {},
+    };
+    const map = {
+        options: {}, on(type, fn) { this[type] = fn; }, off(type) { delete this[type]; },
+        closePopup() { popup.content = null; },
+        getZoom: () => 16, getSize: () => ({x: 480, y: 640}),
+        getBounds: () => ({
+            getWest: () => 9, getEast: () => 9.1, getSouth: () => 53, getNorth: () => 53.1,
+            toBBoxString: () => "9,53,9.1,53.1",
+        }),
+    };
+    const context = vm.createContext({
+        AbortController, URL, window: {location: {origin: "https://example.com"}},
+        document: {
+            getElementById: id => elements[id],
+            addEventListener(type, fn) { this[type] = fn; },
+            removeEventListener(type) { delete this[type]; },
+            createElement: tagName => ({
+                tagName, children: [], setAttribute() {},
+                addEventListener(type, fn) { this[type] = fn; },
+                append(...items) { this.children.push(...items); },
+                replaceChildren(...items) { this.children = items; },
+            }),
+        },
+        getComputedStyle: () => ({getPropertyValue: () => "#123456"}),
+        L: {
+            layerGroup: () => ({addTo() { return this; }, clearLayers() { markers.length = 0; }}),
+            circleMarker: () => ({
+                bindTooltip() {}, on(type, fn) { this[type] = fn; return this; },
+                addTo() { markers.push(this); },
+            }),
+            popup: () => popup,
+        },
+        fetch: async (url, options) => {
+            const params = url.searchParams;
+            requests.push([params.get("revision"), params.get("record"), options.cache]);
+            const id = params.get("record");
+            const data = id ? {inventory: "Survey " + id, detailsUrl: "/trees/" + id}
+                : params.has("bbox") ? {points: [[9, 53, 1, 3], [9, 53, 1, 7]]}
+                    : {scale: 100, cells: [[900, 5300, 2]]};
+            return {ok: true, json: async () => data};
+        },
+        buildFeaturePopupContent: record => record.inventory,
+    });
+    vm.runInContext(source, context);
+    const config = {coverageUrl: "/coverage/?revision=abc", inventoryRecords: true};
+    await context.createPointCoverage(map, config).show(true);
+    assert.equal(markers.length, 1);
+    markers[0].click({latlng: [53, 9]});
+    const [picker, details] = popup.content.children;
+    assert.deepEqual(picker.children.map(item => item.value), ["3:1", "7:1"]);
+    picker.value = "7:1";
+    picker.change();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requests.slice(-2), [["abc", "3:1", "no-store"], ["abc", "7:1", "no-store"]]);
+    assert.equal(details.children[0].textContent, "Survey 7:1");
+    assert.equal(details.children.at(-1).href, "/trees/7:1");
+    assert.match(elements["coverage-total"].textContent, /2 records/);
+    map.getZoom = () => 10;
+    context.fetch = async (url, options) => {
+        requests.push([options.method, options.cache, url.searchParams.get("revision")]);
+        return {ok: false, status: 409};
+    };
+    await map.moveend();
+    assert.deepEqual(requests.at(-1), ["HEAD", "no-store", "abc"]);
+    assert.equal(markers.length, 0);
+    assert.equal(popup.content, null);
+    assert.equal(map.moveend, undefined);
+    assert.equal(context.document.visibilitychange, undefined);
+    assert.match(elements["coverage-status"].textContent, /changed/);
+    assert.equal(elements.inventories, undefined);
+    assert.equal(elements["coverage-notices"], undefined);
+    assert.equal(elements["coverage-reset"].textContent, "Reload map");
+});

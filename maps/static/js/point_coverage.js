@@ -20,12 +20,14 @@ function coverageGrid(overview, zoom) {
 function createPointCoverage(map, config, renderer) {
     const status = document.getElementById('coverage-status');
     const legend = document.getElementById('coverage-legend');
+    const total = document.getElementById('coverage-total');
     const palette = getComputedStyle(legend);
     const color = level => palette.getPropertyValue(`--coverage-${level}`).trim();
     const colors = {low: color('low'), mid: color('mid'), high: color('high')};
     const layer = L.layerGroup().addTo(map);
     let overview;
     let request;
+    let recordRequest;
     let showingGrid = false;
     map.options.zoomSnap = 0.25;
 
@@ -72,6 +74,28 @@ function createPointCoverage(map, config, renderer) {
         }).setLatLng(latlng);
     }
 
+    async function recordContent(id) {
+        if (!config.inventoryRecords) {
+            const url = buildUrl(config.featuresLayerGeometriesUrl, {[config.featuresIdParam]: id});
+            const {features} = await fetchData(url);
+            return [buildFeaturePopupContent(features[0], config.featuresPopupFields)];
+        }
+
+        recordRequest?.abort();
+        recordRequest = new AbortController();
+        const url = new URL(config.coverageUrl, window.location.origin);
+        url.searchParams.set('record', id);
+        const record = await fetchCoverage(url, recordRequest.signal);
+        if (!record) return;
+        const heading = document.createElement('strong');
+        heading.className = 'text-break';
+        heading.textContent = record.inventory;
+        const link = document.createElement('a');
+        link.href = record.detailsUrl;
+        link.textContent = 'View details';
+        return [heading, buildFeaturePopupContent(record, record.fields), link];
+    }
+
     function showRecords(latlng, ids) {
         const content = document.createElement('div');
         content.className = 'd-flex flex-column h-100';
@@ -85,12 +109,11 @@ function createPointCoverage(map, config, renderer) {
             selected = id;
             details.textContent = 'Loading record…';
             try {
-                const url = buildUrl(config.featuresLayerGeometriesUrl, {[config.featuresIdParam]: id});
-                const {features} = await fetchData(url);
-                if (selected !== id) return;
-                details.replaceChildren(buildFeaturePopupContent(features[0], config.featuresPopupFields));
-            } catch {
-                if (selected !== id) return;
+                const nodes = await recordContent(id);
+                if (!nodes || selected !== id) return;
+                details.replaceChildren(...nodes);
+            } catch (error) {
+                if (selected !== id || error.name === 'AbortError') return;
                 details.textContent = 'Could not load this record.';
             }
             // Leaflet detaches the popup content while resizing it.
@@ -101,7 +124,8 @@ function createPointCoverage(map, config, renderer) {
         }
 
         if (picker) {
-            ids.sort((a, b) => a - b);
+            if (config.inventoryRecords) ids.sort();
+            else ids.sort((a, b) => a - b);
             picker.className = 'form-select form-select-sm mb-2 flex-shrink-0';
             picker.setAttribute('aria-label', 'Records at this location');
             ids.forEach((id, index) => {
@@ -120,10 +144,10 @@ function createPointCoverage(map, config, renderer) {
 
     function drawPoints(points) {
         const locations = new Map();
-        for (const [lng, lat, id] of points) {
+        for (const [lng, lat, id, dataset] of points) {
             const key = `${lng},${lat}`;
             if (!locations.has(key)) locations.set(key, {lat, lng, ids: []});
-            locations.get(key).ids.push(id);
+            locations.get(key).ids.push(config.inventoryRecords ? `${dataset}:${id}` : id);
         }
         for (const {lat, lng, ids} of locations.values()) {
             const marker = L.circleMarker([lat, lng], {
@@ -138,34 +162,57 @@ function createPointCoverage(map, config, renderer) {
             : 'No records in this view';
     }
 
-    async function load(url) {
+    async function fetchCoverage(url, signal, method = 'GET') {
+        const response = await fetch(url, {method, signal, cache: 'no-store'});
+        if (signal.aborted) return;
+        if (config.inventoryRecords && response.status === 409) {
+            // A new inventory needs its own credits. Stop moveend from
+            // restoring the old overview while waiting for a page reload.
+            hide();
+            document.getElementById('inventories').remove();
+            document.getElementById('coverage-notices')?.remove();
+            status.textContent = 'Published inventories changed.';
+            document.getElementById('coverage-reset').textContent = 'Reload map';
+            return;
+        }
+        if (!response.ok) throw new Error('Coverage unavailable');
+        if (method === 'HEAD') return true;
+        const data = await response.json();
+        if (!signal.aborted) return data;
+    }
+
+    async function load(url, method) {
         request = new AbortController();
         const {signal} = request;
         try {
-            const response = await fetch(url, {signal, cache: 'no-store'});
-            if (!response.ok) throw new Error('Coverage unavailable');
-            const data = await response.json();
-            if (!signal.aborted) return data;
+            return await fetchCoverage(url, signal, method);
         } catch {
             if (!signal.aborted) status.textContent = 'Could not load coverage. Reload the map to retry.';
         }
     }
 
-    async function refresh() {
+    async function refresh(revalidate = true) {
         clear('Loading records…');
         const bounds = map.getBounds();
         const zoom = map.getZoom();
+        const url = new URL(config.coverageUrl, window.location.origin);
         if (zoom >= 13 && bounds.getEast() - bounds.getWest() <= 0.5
             && bounds.getNorth() - bounds.getSouth() <= 0.5) {
-            const url = new URL(config.coverageUrl, window.location.origin);
             url.searchParams.set('bbox', bounds.toBBoxString());
             const data = await load(url);
             if (!data) return;
             if (data.points) drawPoints(data.points);
             else drawGrid(data, bounds);
         } else {
+            // The browser can reuse a grid only while the same inventories
+            // and credits are public. The initial GET checked this already.
+            if (config.inventoryRecords && revalidate && !await load(url, 'HEAD')) return;
             drawGrid(coverageGrid(overview, zoom), bounds);
         }
+    }
+
+    function onVisible() {
+        if (!document.hidden) refresh();
     }
 
     async function show(fitted) {
@@ -173,6 +220,10 @@ function createPointCoverage(map, config, renderer) {
         const data = await load(new URL(config.coverageUrl, window.location.origin));
         if (!data) return;
         overview = data;
+        if (total) {
+            const n = overview.cells.reduce((sum, cell) => sum + cell[2], 0);
+            total.textContent = `${n.toLocaleString()} ${n === 1 ? 'record' : 'records'}`;
+        }
         if (!fitted && overview.cells.length) {
             const bounds = L.latLngBounds([]);
             for (const [x, y] of overview.cells) {
@@ -182,11 +233,20 @@ function createPointCoverage(map, config, renderer) {
             map.fitBounds(bounds, fitBoundsOptions(bounds));
         }
         map.on('moveend', refresh);
-        await refresh();
+        if (config.inventoryRecords) {
+            map.on('click', showGap);
+            document.addEventListener('visibilitychange', onVisible);
+        }
+        await refresh(false);
     }
 
     function hide() {
+        recordRequest?.abort();
         map.off('moveend', refresh);
+        if (config.inventoryRecords) {
+            map.off('click', showGap);
+            document.removeEventListener('visibilitychange', onVisible);
+        }
         map.closePopup();
         clear(config.loadFeatures ? 'Filtered records' : 'Loading coverage…');
     }
