@@ -1,4 +1,5 @@
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
+from django.core.exceptions import ValidationError
 from django.http import Http404, HttpResponseBadRequest, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse_lazy
@@ -285,6 +286,16 @@ class TemporalProfileAddShareView(LoginRequiredMixin, UserPassesTestMixin, View)
             )
         except ValueError as exc:
             return HttpResponseBadRequest(str(exc))
+
+        try:
+            TemporalProfileShare(
+                profile=profile,
+                timestep=timestep,
+                share=share,
+                standard_deviation=std,
+            ).full_clean(validate_unique=False, validate_constraints=False)
+        except ValidationError as exc:
+            return HttpResponseBadRequest(" ".join(exc.messages))
 
         with content_mutation(request.user, profile, action="edit") as locked_profile:
             TemporalProfileShare.objects.update_or_create(
