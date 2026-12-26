@@ -1027,7 +1027,7 @@ def _measurement_to_term(symbol, measurement):
     return Term(symbol, average, std, unit_str)
 
 
-def _measurement_fraction(measurement):
+def measurement_fraction(measurement):
     """Return a ComponentMeasurement average as a 0..1 mass fraction."""
     unit = getattr(measurement, "unit", None)
     if unit is not None and unit.is_weight_fraction:
@@ -1304,16 +1304,19 @@ class TemporalProfileShare(models.Model):
 
     def clean(self):
         super().clean()
+        errors = {}
         if (
             self.profile_id
             and self.timestep_id
             and self.timestep.distribution_id != self.profile.temporal_distribution_id
         ):
-            raise ValidationError(
-                {
-                    "timestep": "Timestep must belong to the profile's temporal distribution."
-                }
+            errors["timestep"] = (
+                "Timestep must belong to the profile's temporal distribution."
             )
+        if isinstance(self.share, int | float) and not 0 <= self.share <= 1:
+            errors["share"] = "Share must be between 0 and 1."
+        if errors:
+            raise ValidationError(errors)
 
     def save(self, *args, **kwargs):
         with transaction.atomic():
@@ -1707,7 +1710,7 @@ class InventoryStream(ScenarioEvaluationInput):
             measurements.append(
                 CompositionMeasurementSpec(
                     component=m.component,
-                    fraction=_measurement_fraction(m),
+                    fraction=measurement_fraction(m),
                     timestep=ts,
                     distribution_id=dist.id if dist else None,
                     distribution_name=dist.name if dist else "",

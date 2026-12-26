@@ -232,6 +232,37 @@ class Step2ViewsAndAPITestCase(TestCase):
         self.assertEqual(rem_resp.status_code, 302)
         self.assertFalse(TemporalProfileShare.objects.filter(pk=share.pk).exists())
 
+    def test_temporal_profile_add_share_enforces_unit_interval(self):
+        self.client.force_login(self.user)
+        profile = TemporalProfile.objects.create(
+            owner=self.user,
+            name="Bounded profile",
+            temporal_distribution=self.months_dist,
+        )
+        url = reverse("temporalprofile-add-share", kwargs={"pk": profile.pk})
+
+        for raw in ("-0.1", "1.1", "nan", "inf"):
+            with self.subTest(share=raw):
+                response = self.client.post(
+                    url, {"timestep": self.jan.pk, "share": raw}
+                )
+                self.assertContains(
+                    response, "Share must be between 0 and 1.", status_code=400
+                )
+                self.assertFalse(profile.shares.exists())
+
+        for raw in ("0", "1"):
+            with self.subTest(share=raw):
+                response = self.client.post(
+                    url, {"timestep": self.jan.pk, "share": raw}
+                )
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(profile.shares.get().share, float(raw))
+
+        response = self.client.post(url, {"timestep": self.jan.pk, "share": "2"})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(profile.shares.get().share, 1.0)
+
     def test_save_stream_as_template_and_instantiate(self):
         stream = InventoryStream.objects.create(
             scenario=self.scenario,
