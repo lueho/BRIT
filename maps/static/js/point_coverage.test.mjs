@@ -299,4 +299,33 @@ test("inventory records with the same local ID stay distinct and a publication c
     assert.equal(elements.inventories, undefined);
     assert.equal(elements["coverage-notices"], undefined);
     assert.equal(elements["coverage-reset"].textContent, "Reload map");
+    assert.equal(elements["coverage-total"].textContent, "");
+});
+
+test("an empty filtered overview stays empty at point zoom and allows clearing filters", async () => {
+    const elements = {"coverage-status": {}, "coverage-legend": {}, "coverage-total": {}};
+    const requests = [];
+    const context = vm.createContext({
+        AbortController, URL, window: {location: {origin: "https://example.com"}},
+        document: {getElementById: id => elements[id], addEventListener() {}, removeEventListener() {}},
+        getComputedStyle: () => ({getPropertyValue: () => "#123456"}),
+        L: {layerGroup: () => ({addTo() { return this; }, clearLayers() {}})},
+        fetch: async (url, options) => {
+            requests.push([options.method, url.search]);
+            return {ok: true, json: async () => ({scale: 100, cells: []})};
+        },
+    });
+    vm.runInContext(source, context);
+    const map = {
+        options: {}, on(name, fn) { this[name] = fn; }, off() {}, closePopup() {},
+        getZoom: () => 15, getBounds: () => ({}),
+    };
+    const config = {coverageUrl: "/coverage/?tree=missing", inventoryRecords: true, filtered: true};
+    const view = context.createPointCoverage(map, config);
+    await view.show(false);
+    await map.moveend();
+    assert.deepEqual(requests, [["GET", "?tree=missing"], ["HEAD", "?tree=missing"]]);
+    assert.match(elements["coverage-status"].textContent, /clear/i);
+    assert.match(elements["coverage-total"].textContent, /0 matching records/);
+    assert.equal(elements["coverage-legend"].hidden, true);
 });
