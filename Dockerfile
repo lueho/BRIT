@@ -5,7 +5,7 @@
 # ---------- builder --------------
 ####################################
 FROM ghcr.io/astral-sh/uv:0.9.30 AS uv-bin
-FROM python:3.12-slim-bookworm AS builder
+FROM python:3.12-slim-trixie AS builder
 COPY --from=uv-bin /uv /uvx /usr/local/bin/
 
 # uv environment configuration
@@ -56,7 +56,7 @@ RUN if [ "$INSTALL_DEV" = "true" ]; then \
 ####################################
 # ---------- runtime base ---------
 ####################################
-FROM python:3.12-slim-bookworm AS runtime-base
+FROM python:3.12-slim-trixie AS runtime-base
 
 ARG INSTALL_PDF_PARSING=false
 
@@ -74,7 +74,7 @@ RUN apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
     -o Acquire::https::Timeout=30 install -y --no-install-recommends \
     libpq5 \
     libproj25 \
-    libgdal32 \
+    libgdal36 \
     curl \
     && if [ "$INSTALL_PDF_PARSING" = "true" ]; then \
         apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \

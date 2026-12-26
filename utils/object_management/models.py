@@ -430,8 +430,8 @@ class UserCreatedObject(CRUDUrlsMixin, CommonInfo):
         ]
 
     @classmethod
-    def from_db(cls, db, field_names, values):
-        instance = super().from_db(db, field_names, values)
+    def from_db(cls, db, field_names, values, **kwargs):
+        instance = super().from_db(db, field_names, values, **kwargs)
         try:
             index = field_names.index("publication_status")
         except ValueError:

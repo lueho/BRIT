@@ -2260,20 +2260,27 @@ class ReviewDashboardPaginationQueryTests(TestCase):
         )
 
     def test_filtered_dashboard_only_instantiates_the_selected_page(self):
+        loaded = 0
+
+        def _count_from_db(model):
+            original = model.from_db.__func__
+
+            @classmethod
+            def _wrapped(cls, *args, **kwargs):
+                nonlocal loaded
+                loaded += 1
+                return original(cls, *args, **kwargs)
+
+            return _wrapped
+
         with (
-            patch.object(
-                Property, "from_db", wraps=Property.from_db
-            ) as properties_loaded,
-            patch.object(
-                Collection, "from_db", wraps=Collection.from_db
-            ) as collections_loaded,
+            patch.object(Property, "from_db", _count_from_db(Property)),
+            patch.object(Collection, "from_db", _count_from_db(Collection)),
         ):
             response = self.response({"search": "Queue", "page": 2})
         self.assertEqual(response.context_data["paginator"].count, 100)
         self.assertEqual(len(response.context_data["review_items"]), 5)
-        self.assertEqual(
-            properties_loaded.call_count + collections_loaded.call_count, 5
-        )
+        self.assertEqual(loaded, 5)
 
     def test_all_sort_directions_and_later_pages_match_python_ordering(self):
         for ordering in ("-submitted_at", "submitted_at", "name", "-name"):

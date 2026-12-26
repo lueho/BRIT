@@ -450,6 +450,7 @@ class PolicyAdminMixin:
                 objects_name=str(opts.verbose_name_plural),
                 queryset=eligible,
                 deletable_objects=[deletable_objects],
+                delete_confirmation_max_display=self.delete_confirmation_max_display,
                 model_count=dict(model_count).items(),
                 perms_lacking=perms_lacking,
                 protected=protected,
