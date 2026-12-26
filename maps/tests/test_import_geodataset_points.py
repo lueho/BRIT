@@ -255,7 +255,7 @@ class ImportGeoDatasetPointsTests(PointBundleTestCase):
             self.run_import()
         self.assertFalse(GeoDatasetSnapshot.objects.exists())
 
-    def test_supporting_inventory_retains_its_own_licence_and_attribution(self):
+    def test_supporting_dataset_retains_its_own_licence_and_attribution(self):
         street_list = {
             "title": "Official street directory",
             "metadata_url": "https://example.org/streets",
@@ -282,7 +282,7 @@ class ImportGeoDatasetPointsTests(PointBundleTestCase):
             self.assertIn("CC0 1.0", dataset.description)
             self.assertIn("CC BY 4.0", dataset.description)
 
-    def test_refresh_reuses_the_primary_reference_of_a_joint_inventory(self):
+    def test_refresh_reuses_the_primary_reference_of_a_joint_dataset(self):
         self.run_import()
         source = GeoDatasetSource.objects.get()
         original = source.bibliography_source
@@ -294,7 +294,7 @@ class ImportGeoDatasetPointsTests(PointBundleTestCase):
         item["attribution"] = source.attribution
         item["additional_references"] = [
             {
-                "title": "Port inventory",
+                "title": "Port dataset",
                 "metadata_url": "https://example.org/port",
                 "attribution": "Port",
                 "license": item["license"],
@@ -306,7 +306,7 @@ class ImportGeoDatasetPointsTests(PointBundleTestCase):
         self.assertEqual(latest.bibliography_source, original)
         self.assertEqual(latest.source_configuration["attribution"], source.attribution)
         self.assertEqual(Source.objects.count(), 2)
-        self.assertIn("Port inventory — Port", latest.snapshot.dataset.description)
+        self.assertIn("Port dataset — Port", latest.snapshot.dataset.description)
         self.assertEqual(latest.snapshot.dataset.sources.count(), 2)
 
     def test_rights_statements_are_credited_without_creating_licences(self):

@@ -122,7 +122,7 @@ function createPointCoverage(map, config, renderer) {
     }
 
     async function recordContent(id) {
-        if (!config.inventoryRecords) {
+        if (!config.multiDataset) {
             const url = buildUrl(config.featuresLayerGeometriesUrl, {[config.featuresIdParam]: id});
             const {features} = await fetchData(url);
             return [buildFeaturePopupContent(features[0], config.featuresPopupFields)];
@@ -136,7 +136,7 @@ function createPointCoverage(map, config, renderer) {
         if (!record) return;
         const heading = document.createElement('strong');
         heading.className = 'text-break';
-        heading.textContent = record.inventory;
+        heading.textContent = record.dataset;
         const link = document.createElement('a');
         link.href = record.detailsUrl;
         link.textContent = 'View details';
@@ -171,7 +171,7 @@ function createPointCoverage(map, config, renderer) {
         }
 
         if (picker) {
-            if (config.inventoryRecords) ids.sort();
+            if (config.multiDataset) ids.sort();
             else ids.sort((a, b) => a - b);
             picker.className = 'form-select form-select-sm mb-2 flex-shrink-0';
             picker.setAttribute('aria-label', 'Records at this location');
@@ -198,7 +198,7 @@ function createPointCoverage(map, config, renderer) {
         for (const [lng, lat, id, dataset] of points) {
             const key = `${lng},${lat}`;
             if (!locations.has(key)) locations.set(key, {lat, lng, ids: []});
-            locations.get(key).ids.push(config.inventoryRecords ? `${dataset}:${id}` : id);
+            locations.get(key).ids.push(config.multiDataset ? `${dataset}:${id}` : id);
         }
         for (const {lat, lng, ids} of locations.values()) {
             const marker = L.circleMarker([lat, lng], {
@@ -217,14 +217,14 @@ function createPointCoverage(map, config, renderer) {
     async function fetchCoverage(url, signal, method = 'GET') {
         const response = await fetch(url, {method, signal, cache: 'no-store'});
         if (signal.aborted) return;
-        if (config.inventoryRecords && response.status === 409) {
-            // A new inventory needs its own credits. Stop moveend from
+        if (config.multiDataset && response.status === 409) {
+            // A new dataset needs its own credits. Stop moveend from
             // restoring the old overview while waiting for a page reload.
             hide();
-            config.onInventoriesChanged?.();
-            document.getElementById('inventories').remove();
+            config.onDatasetsChanged?.();
+            document.getElementById('datasets').remove();
             document.getElementById('coverage-notices')?.remove();
-            status.textContent = 'Published inventories changed.';
+            status.textContent = 'Published datasets changed.';
             const reset = document.getElementById('coverage-reset');
             reset.textContent = 'Reload map';
             reset.href = window.location.pathname;
@@ -264,9 +264,9 @@ function createPointCoverage(map, config, renderer) {
             if (data.points) drawPoints(data.points);
             else drawGrid(data, bounds);
         } else {
-            // The browser can reuse a grid only while the same inventories
+            // The browser can reuse a grid only while the same datasets
             // and credits are public. The initial GET checked this already.
-            if (config.inventoryRecords && revalidate && !await load(url, 'HEAD')) return;
+            if (config.multiDataset && revalidate && !await load(url, 'HEAD')) return;
             drawGrid(coverageGrid(overview, zoom), bounds);
         }
     }
@@ -294,7 +294,7 @@ function createPointCoverage(map, config, renderer) {
             map.fitBounds(bounds, fitBoundsOptions(bounds));
         }
         map.on('moveend', refresh);
-        if (config.inventoryRecords) {
+        if (config.multiDataset) {
             map.on('click', showGap);
             document.addEventListener('visibilitychange', onVisible);
         }
@@ -305,7 +305,7 @@ function createPointCoverage(map, config, renderer) {
         recordRequest?.abort();
         if (total) total.textContent = '';
         map.off('moveend', refresh);
-        if (config.inventoryRecords) {
+        if (config.multiDataset) {
             map.off('click', showGap);
             document.removeEventListener('visibilitychange', onVisible);
         }

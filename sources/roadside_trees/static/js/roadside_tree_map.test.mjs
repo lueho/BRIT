@@ -5,11 +5,17 @@ import vm from "node:vm";
 
 const source = readFileSync(new URL("./roadside_tree_map.js", import.meta.url), "utf8");
 
+test("old credits links open the published datasets section", () => {
+    const location = {hash: "#inventories", replace(hash) { this.hash = hash; }};
+    vm.runInNewContext(source, {window: {location}});
+    assert.equal(location.hash, "#datasets");
+});
+
 test("apply, remove, back and clear keep the coverage revision and the shareable filters in sync", () => {
     const field = name => ({
         name, value: "", setCustomValidity(message) { this.error = message; },
     });
-    const inventory = field("inventory");
+    const dataset = field("dataset");
     const tree = field("tree");
     const low = field("planting_year_min");
     const high = field("planting_year_max");
@@ -29,7 +35,7 @@ test("apply, remove, back and clear keep the coverage revision and the shareable
     const years = group("Planting year", low, high);
     const form = {
         ...element(),
-        querySelectorAll: () => [group("Inventory", inventory), group("Tree name", tree), years],
+        querySelectorAll: () => [group("Dataset", dataset), group("Tree name", tree), years],
         reportValidity: () => !high.error,
     };
     const active = element();
@@ -41,7 +47,7 @@ test("apply, remove, back and clear keep the coverage revision and the shareable
     };
     const config = {
         coverageUrl: "/coverage/?revision=r1&tree=Tilia",
-        inventoryFilters: {"1": ["tree"], "2": ["tree", "planting_year"]},
+        datasetFilters: {"1": ["tree"], "2": ["tree", "planting_year"]},
     };
     const requests = [];
     const coverage = {
@@ -88,13 +94,16 @@ test("apply, remove, back and clear keep the coverage revision and the shareable
     window.popstate();
     assert.equal(high.value, "2000");
     assert.equal(active.children.length, 2);
-    inventory.value = "1";
-    form.input({target: inventory});
+    dataset.value = "1";
+    dataset.selectedOptions = [{textContent: "Hamburg"}];
+    form.input({target: dataset});
     assert.equal(years.hidden, true);
     assert.equal(low.disabled, true);
     assert.equal(high.disabled, true);
     submit();
-    assert.equal(requests.at(-1), "?revision=r1&inventory=1&tree=Eiche+%26+Linde");
+    assert.equal(requests.at(-1), "?revision=r1&dataset=1&tree=Eiche+%26+Linde");
+    assert.equal(window.location.search, "?dataset=1&tree=Eiche+%26+Linde");
+    assert.equal(active.children[0]["aria-label"], "Remove Dataset · Hamburg");
     assert.equal(active.children.length, 2);
     clear.click();
     assert.equal(years.hidden, false);
@@ -102,7 +111,7 @@ test("apply, remove, back and clear keep the coverage revision and the shareable
     assert.equal(requests.at(-1), "?revision=r1");
     assert.equal(window.location.search, "");
     assert.equal(active.children.length, 0);
-    config.onInventoriesChanged();
+    config.onDatasetsChanged();
     assert.equal(window.popstate, undefined);
     assert.equal(form.removed, true);
     assert.equal(active.removed, true);

@@ -37,7 +37,7 @@ def imported_filter_columns(datasets):
         is_visible=True,
     ).values_list("dataset_id", "column_name", "is_filterable")
     for pk, column, filterable in policies:
-        schema = datasets[pk].inventory_schema or {}
+        schema = datasets[pk].imported_schema or {}
         spec = schema.get(column, {})
         if spec.get("private"):
             continue
@@ -60,20 +60,19 @@ def imported_filter_columns(datasets):
 class RoadsideTreeMapFilters(forms.Form):
     """Validate the same fields for the overview, viewport and detail requests."""
 
-    def __init__(self, inventories, data=None):
+    def __init__(self, datasets, data=None):
         super().__init__(data)
-        choices = [(str(d.pk), d.inventory_label) for d in inventories.values()]
-        self.fields["inventory"] = forms.ChoiceField(
+        choices = [(str(d.pk), d.map_label) for d in datasets.values()]
+        self.fields["dataset"] = forms.ChoiceField(
+            label="Dataset",
             required=False,
-            choices=[("", "All published inventories"), *choices],
+            choices=[("", "All published datasets"), *choices],
             widget=forms.Select(attrs={"class": "form-select"}),
         )
-        self.inventory_filters = {
-            str(d.pk): list(d.filter_columns) for d in inventories.values()
+        self.dataset_filters = {
+            str(d.pk): list(d.filter_columns) for d in datasets.values()
         }
-        self.available = {
-            key for keys in self.inventory_filters.values() for key in keys
-        }
+        self.available = {key for keys in self.dataset_filters.values() for key in keys}
         for name, label, hint in (
             ("tree", "Tree name", "e.g. Linde or Tilia"),
             ("place", "Location", "City, district or street"),
@@ -119,7 +118,7 @@ class RoadsideTreeMapFilters(forms.Form):
 
     def clean(self):
         data = super().clean()
-        allowed = self.inventory_filters.get(data.get("inventory"), self.available)
+        allowed = self.dataset_filters.get(data.get("dataset"), self.available)
         for name in (SEARCH_COLUMNS.keys() | RANGES.keys()) - set(allowed):
             keys = [name] if name in SEARCH_COLUMNS else [f"{name}_min", f"{name}_max"]
             if any(self.data.get(key) for key in keys):
@@ -138,13 +137,13 @@ class RoadsideTreeMapFilters(forms.Form):
             if value not in ("", None)
         }
 
-    def select(self, inventories):
+    def select(self, datasets):
         filters = self.active
-        selected = filters.pop("inventory", None)
+        selected = filters.pop("dataset", None)
         required = {key.removesuffix("_min").removesuffix("_max") for key in filters}
         return {
             relation: dataset
-            for relation, dataset in inventories.items()
+            for relation, dataset in datasets.items()
             if (not selected or selected == str(dataset.pk))
             and required <= dataset.filter_columns.keys()
         }, filters

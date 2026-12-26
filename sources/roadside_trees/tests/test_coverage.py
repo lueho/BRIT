@@ -24,10 +24,10 @@ class PublishedRoadsideTreeTests(PointBundleTestCase):
 
     def test_map_and_credits_follow_publication_and_reject_stale_layers(self):
         url = reverse("roadside-tree-map")
-        self.assertContains(self.client.get(reverse("maps-explorer")), f'href="{url}"')
-        self.assertContains(
-            self.client.get(url), "No published roadside-tree inventories"
-        )
+        explorer = self.client.get(reverse("maps-explorer"))
+        self.assertContains(explorer, f'href="{url}"')
+        self.assertContains(explorer, "Explore published datasets")
+        self.assertContains(self.client.get(url), "No published roadside-tree datasets")
         first, second = self.import_pair()
         notice = "© Regional survey office, data changed"
         GeoDataset.objects.update(display_attribution=notice)
@@ -39,6 +39,8 @@ class PublishedRoadsideTreeTests(PointBundleTestCase):
         self.assertContains(page, first.get_map_url())
         self.assertContains(page, first.get_credits_url())
         self.assertContains(page, notice, count=1)
+        self.assertContains(page, 'id="datasets"')
+        self.assertContains(page, "Published datasets (1)")
         self.assertContains(page, 'id="coverage-browse"')
         self.assertContains(page, 'for="coverage-location"')
         self.assertContains(page, 'id="coverage-location"')
@@ -51,10 +53,12 @@ class PublishedRoadsideTreeTests(PointBundleTestCase):
         self.assertEqual(check.status_code, 200)
         self.assertIn("no-store", check["Cache-Control"])
         self.assertFalse(any("ST_X(" in q["sql"] for q in queries))
-        self.assertIn(url + "#inventories", check["Link"])
+        self.assertIn(url + "#datasets", check["Link"])
         self.assertEqual(self.client.get(coverage).json()["cells"], [[1010, 5320, 1]])
         GeoDataset.objects.filter(pk=second.pk).update(publication_status="published")
-        self.assertEqual(self.client.get(coverage).status_code, 409)
+        stale = self.client.get(coverage)
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.json()["error"], "Published datasets changed.")
         self.assertEqual(self.client.head(coverage).status_code, 409)
         updated = self.client.get(url)
         self.assertContains(updated, second.name)
@@ -73,7 +77,7 @@ class PublishedRoadsideTreeTests(PointBundleTestCase):
         response = self.client.get(url, query)
         self.assertIn("no-store", response["Cache-Control"])
         self.assertEqual(response.json()["properties"], {"title": "Oak"})
-        self.assertEqual(response.json()["inventory"], dataset.name)
+        self.assertEqual(response.json()["dataset"], dataset.name)
         self.assertEqual(
             response.json()["detailsUrl"],
             reverse("geodataset-feature-detail", args=[dataset.pk, 1]),
@@ -87,7 +91,7 @@ class PublishedRoadsideTreeTests(PointBundleTestCase):
         GeoDataset.objects.update(publication_status="private")
         self.assertEqual(self.client.get(url, query).status_code, 404)
 
-    def test_only_public_inventories_contribute_even_for_owner(self):
+    def test_only_public_datasets_contribute_even_for_owner(self):
         self.add_source("second")
         self.add_source("park")
         self.manifest["sources"]["second"]["slug"] = "de-roadside-trees-second"
@@ -199,20 +203,23 @@ class PublishedRoadsideTreeTests(PointBundleTestCase):
             response = self.client.get(url, {**filters, "record": f"{dataset.pk}:1"})
             self.assertEqual(response.status_code, status)
         self.assertEqual(
-            self.client.get(url, {"inventory": second.pk, **filters}).json()["cells"],
+            self.client.get(url, {"dataset": second.pk, **filters}).json()["cells"],
             [],
         )
         self.assertEqual(self.client.get(url, {"height_min": 6}).json()["cells"], [])
         self.assertEqual(self.client.get(url).json()["cells"], [[1010, 5320, 2]])
 
-    def test_shareable_map_filters_reflect_only_public_inventory_fields(self):
+    def test_shareable_map_filters_reflect_only_public_dataset_fields(self):
         first, second = self.import_filterable_trees()
         page = reverse("roadside-tree-map")
-        query = {"inventory": first.pk, "tree": "Tilia", "height_min": "4.5"}
+        query = {"dataset": first.pk, "tree": "Tilia", "height_min": "4.5"}
         response = self.client.get(page, query)
         self.assertContains(response, 'id="tree-filters"')
         self.assertContains(response, 'aria-controls="tree-filters"')
-        self.assertContains(response, 'name="inventory"')
+        self.assertContains(response, 'name="dataset"')
+        self.assertContains(response, 'for="id_dataset">Dataset</label>')
+        self.assertContains(response, 'data-filter-label="Dataset"')
+        self.assertContains(response, "All published datasets")
         self.assertContains(response, 'name="tree"')
         self.assertContains(response, 'value="Tilia"')
         self.assertContains(response, 'aria-label="Height (m) min"')
@@ -223,6 +230,7 @@ class PublishedRoadsideTreeTests(PointBundleTestCase):
         self.assertContains(response, "Apply filters")
         self.assertContains(response, "Clear all")
         coverage = response.context["map_config"]["coverageUrl"]
+        self.assertIn(f"dataset={first.pk}", coverage)
         self.assertEqual(self.client.get(coverage).json()["cells"], [[1010, 5320, 1]])
         GeoDataset.objects.filter(pk=first.pk).update(publication_status="private")
         self.client.force_login(self.owner)
@@ -235,11 +243,26 @@ class PublishedRoadsideTreeTests(PointBundleTestCase):
             is_filterable=False
         )
         remaining = self.client.get(page)
-        self.assertNotContains(remaining, 'name="inventory"')
+        self.assertNotContains(remaining, 'name="dataset"')
         self.assertNotContains(remaining, 'name="height_min"')
         self.assertContains(remaining, 'name="tree"')
 
-    def test_inventory_selection_limits_controls_and_validates_shared_links(self):
+    def test_legacy_links_preserve_dataset_selection_and_other_filters(self):
+        first, second = self.import_filterable_trees()
+        old = {"inventory": first.pk, "tree": "Quercus"}
+        current = {"dataset": first.pk, "tree": "Quercus"}
+        page = self.client.get(reverse("roadside-tree-map"), old)
+        self.assertRedirects(page, reverse("roadside-tree-map", query=current))
+        coverage = reverse("roadside-tree-coverage")
+        self.assertEqual(self.client.get(coverage, old).json()["cells"], [])
+        self.assertEqual(
+            self.client.get(coverage, {**old, "dataset": second.pk}).json()["cells"],
+            [[1010, 5320, 1]],
+        )
+        GeoDataset.objects.filter(pk=first.pk).update(publication_status="private")
+        self.assertEqual(self.client.get(coverage, old).status_code, 400)
+
+    def test_dataset_selection_limits_controls_and_validates_shared_links(self):
         first, second = self.import_filterable_trees()
         second.column_policies.filter(column_name="height_m").update(
             is_filterable=False
@@ -248,13 +271,13 @@ class PublishedRoadsideTreeTests(PointBundleTestCase):
         coverage = reverse("roadside-tree-coverage")
         config = self.client.get(page).context["map_config"]
         self.assertEqual(
-            config["inventoryFilters"],
+            config["datasetFilters"],
             {str(first.pk): ["tree", "height"], str(second.pk): ["tree"]},
         )
-        query = {"inventory": second.pk, "height_min": "3"}
+        query = {"dataset": second.pk, "height_min": "3"}
         self.assertContains(self.client.get(page, query), "Check your filters")
         self.assertEqual(self.client.get(coverage, query).status_code, 400)
-        # Across inventories, records with no suitable field cannot match a range.
+        # Across datasets, records with no suitable field cannot match a range.
         self.assertEqual(
             self.client.get(coverage, {"height_min": "3"}).json()["cells"],
             [[1010, 5320, 1]],
@@ -303,7 +326,7 @@ class PublishedRoadsideTreeTests(PointBundleTestCase):
             [*hamburg, [1010, 5320, 1]],
         )
         for query in (
-            {"inventory": legacy.pk, "tree": "Tilia"},
+            {"dataset": legacy.pk, "tree": "Tilia"},
             {"tree": "linde"},
             {"place": "Mühlen"},
             {"planting_year_min": 1998, "planting_year_max": 1998},
@@ -326,9 +349,7 @@ class PublishedRoadsideTreeTests(PointBundleTestCase):
         )
         self.client.force_login(self.owner)
         GeoDataset.objects.filter(pk=second.pk).update(publication_status="private")
-        self.assertEqual(
-            self.client.get(url, {"inventory": second.pk}).status_code, 400
-        )
+        self.assertEqual(self.client.get(url, {"dataset": second.pk}).status_code, 400)
         self.assertEqual(self.client.get(url, {"tree": "Quercus"}).json()["cells"], [])
 
     def test_invalid_filters_do_not_return_unfiltered_data(self):
@@ -338,7 +359,7 @@ class PublishedRoadsideTreeTests(PointBundleTestCase):
             {"height_min": "NaN"},
             {"height_max": "-1"},
             {"planting_year_min": "2020"},
-            {"inventory": "missing"},
+            {"dataset": "missing"},
             {"tree": "a" * 101},
         ):
             with self.subTest(query=query):
