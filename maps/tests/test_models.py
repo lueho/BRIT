@@ -2,7 +2,7 @@ import contextlib
 import logging
 
 from django.contrib.gis.geos import GEOSGeometry, Point
-from django.db import models
+from django.db import connection, models
 from django.db.models import QuerySet
 from django.test import TestCase
 from django.urls import reverse
@@ -79,6 +79,29 @@ class RegionTestCase(TestCase):
 
     def test_region_geom(self):
         self.assertEqual(self.country_borders.geom, self.country_region.geom)
+
+    def test_publication_status_name_index_preserves_region_ordering(self):
+        self.assertEqual(Region._meta.ordering, ["name", "id"])
+        indexes = [
+            index
+            for index in Region._meta.indexes
+            if index.fields == ["publication_status", "name"]
+        ]
+        self.assertEqual(len(indexes), 1)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT indexdef
+                FROM pg_indexes
+                WHERE schemaname = current_schema()
+                    AND tablename = 'maps_region'
+                    AND indexname = %s
+                """,
+                [indexes[0].name],
+            )
+            index_definition = cursor.fetchone()
+        self.assertIsNotNone(index_definition)
+        self.assertTrue(index_definition[0].endswith("(publication_status, name)"))
 
     def test_country_field_automatically_set(self):
         catchment_region = Region.objects.create(
