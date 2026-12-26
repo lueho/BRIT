@@ -8,6 +8,7 @@ from django.contrib.gis.db.models import MultiPolygonField, PointField
 from django.contrib.gis.geos import GEOSGeometry, MultiPolygon
 from django.contrib.postgres.constraints import ExclusionConstraint
 from django.contrib.postgres.fields import DateRangeField, RangeOperators
+from django.contrib.postgres.indexes import BTreeIndex
 from django.core.exceptions import (
     ImproperlyConfigured,
     ObjectDoesNotExist,
@@ -335,6 +336,14 @@ class Region(NamedUserCreatedObject):
     composed_of = models.ManyToManyField(
         "self", symmetrical=False, related_name="composing_regions", blank=True
     )
+
+    class Meta(NamedUserCreatedObject.Meta):
+        indexes = [
+            BTreeIndex(
+                fields=["publication_status", "name"],
+                name="maps_region_pub_status_name_idx",
+            )
+        ]
 
     @property
     def display_name(self):
