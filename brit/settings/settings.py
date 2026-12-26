@@ -273,17 +273,41 @@ REST_FRAMEWORK = {
 }
 
 
+def _parse_email_port(raw_port):
+    try:
+        return int(raw_port)
+    except ValueError:
+        return raw_port
+
+
+def _smtp_mailer_options():
+    host = os.environ.get("EMAIL_HOST") or "localhost"
+    raw_port = os.environ.get("EMAIL_PORT")
+    if not raw_port:
+        if host.startswith("[") and "]:" in host:
+            bracketed_host, raw_port = host.rsplit("]:", 1)
+            host = bracketed_host[1:]
+        elif host.count(":") == 1:
+            host, raw_port = host.rsplit(":", 1)
+
+    options = {
+        "host": host,
+        "username": os.environ.get("EMAIL_HOST_USER"),
+        "password": os.environ.get("EMAIL_HOST_PASSWORD"),
+        "use_ssl": os.environ.get("EMAIL_USE_SSL", "false").lower()
+        in {"1", "true", "yes", "on"},
+    }
+    if raw_port:
+        options["port"] = _parse_email_port(raw_port)
+    return options
+
+
 # Email settings
-EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
-EMAIL_HOST = os.environ.get("EMAIL_HOST")
-EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER")
-EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD")
-EMAIL_PORT = os.environ.get("EMAIL_PORT")
-EMAIL_USE_SSL = os.environ.get("EMAIL_USE_SSL", "false").lower() in {
-    "1",
-    "true",
-    "yes",
-    "on",
+MAILERS = {
+    "default": {
+        "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+        "OPTIONS": _smtp_mailer_options(),
+    },
 }
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL")
 SERVER_EMAIL = os.environ.get("SERVER_EMAIL", DEFAULT_FROM_EMAIL)

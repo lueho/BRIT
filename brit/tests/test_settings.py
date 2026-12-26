@@ -20,7 +20,10 @@ class EnvironmentSettingsTests(SimpleTestCase):
     def test_false_email_ssl_and_missing_admins_are_typed_safely(self):
         completed = self.run_settings_assertions(
             {"EMAIL_USE_SSL": "false", "ADMIN_NAME": None, "ADMIN_EMAIL": None},
-            "assert s.EMAIL_USE_SSL is False; assert s.ADMINS == []",
+            (
+                "assert s.MAILERS['default']['OPTIONS']['use_ssl'] is False; "
+                "assert s.ADMINS == []"
+            ),
         )
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
@@ -33,8 +36,27 @@ class EnvironmentSettingsTests(SimpleTestCase):
                 "ADMIN_EMAIL": "operations@example.com",
             },
             (
-                "assert s.EMAIL_USE_SSL is True; "
+                "assert s.MAILERS['default']['OPTIONS']['use_ssl'] is True; "
                 "assert s.ADMINS == [('BRIT operations', 'operations@example.com')]"
+            ),
+        )
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def test_named_email_port_is_preserved_without_failing_startup(self):
+        completed = self.run_settings_assertions(
+            {"EMAIL_HOST": "smtp.example.org", "EMAIL_PORT": "submissions"},
+            "assert s.MAILERS['default']['OPTIONS']['port'] == 'submissions'",
+        )
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def test_email_host_port_suffix_is_split_when_email_port_is_unset(self):
+        completed = self.run_settings_assertions(
+            {"EMAIL_HOST": "smtp.example.org:587", "EMAIL_PORT": None},
+            (
+                "assert s.MAILERS['default']['OPTIONS']['host'] == 'smtp.example.org'; "
+                "assert s.MAILERS['default']['OPTIONS']['port'] == 587"
             ),
         )
 
@@ -112,7 +134,7 @@ class LocalSettingsTests(SimpleTestCase):
         completed = self.run_local_assertions(
             {"EMAIL_HOST": None},
             (
-                "assert s.EMAIL_BACKEND == "
+                "assert s.MAILERS['default']['BACKEND'] == "
                 "'django.core.mail.backends.console.EmailBackend'"
             ),
         )
@@ -123,9 +145,9 @@ class LocalSettingsTests(SimpleTestCase):
         completed = self.run_local_assertions(
             {"EMAIL_HOST": "smtp.example.org"},
             (
-                "assert s.EMAIL_BACKEND == "
+                "assert s.MAILERS['default']['BACKEND'] == "
                 "'django.core.mail.backends.smtp.EmailBackend'; "
-                "assert s.EMAIL_HOST == 'smtp.example.org'"
+                "assert s.MAILERS['default']['OPTIONS']['host'] == 'smtp.example.org'"
             ),
         )
 

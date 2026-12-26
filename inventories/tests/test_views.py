@@ -1630,8 +1630,8 @@ class ScenarioCustomParameterValueTests(TestCase):
         response = self.client.get(self._update_url())
         self.assertEqual(response.status_code, 200)
         content = response.content.decode()
-        for js in response.context["form"].media._js:
-            self.assertIn(js, content)
+        for script in response.context["form"].media.render_js():
+            self.assertIn(script, content)
         for element_id in re.findall(r'getElementById\("([^"]+)"\)', content):
             self.assertIn(f'id="{element_id}"', content)
         for obj in (self.feedstock, self.geodataset, self.algorithm):

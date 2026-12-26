@@ -122,7 +122,11 @@ MIDDLEWARE = [
 SILENCED_SYSTEM_CHECKS = ["debug_toolbar.W001"]
 
 # Use local email settings in tests and prevent admin-email logging.
-EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+MAILERS = {
+    "default": {
+        "BACKEND": "django.core.mail.backends.locmem.EmailBackend",
+    },
+}
 ADMINS = ["tests@example.com"]
 MANAGERS = ["tests@example.com"]
 

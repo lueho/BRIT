@@ -19,8 +19,13 @@ STORAGES["default"] = {
     "OPTIONS": {"location": str(MEDIA_ROOT)},
 }
 
-if not EMAIL_HOST:
-    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+if not os.environ.get("EMAIL_HOST"):
+    MAILERS = {
+        **MAILERS,
+        "default": {
+            "BACKEND": "django.core.mail.backends.console.EmailBackend",
+        },
+    }
 
 # Only install debug toolbar if not running tests
 TESTING = "test" in sys.argv
