@@ -1,97 +1,117 @@
-from distributions.plots import Distribution
-from inventories.algorithms import (
-    InventoryAlgorithmsBase,
-    resolve_feedstock_series,
-)
+from inventories import evaluator
+from inventories.algorithms import InventoryAlgorithmsBase, resolve_feedstock_series
 from inventories.models import Scenario
+from maps.models import Catchment, GeoDataset
 from materials.models import ComponentMeasurement
 from sources.roadside_trees.models import HamburgRoadsideTrees
 from sources.urban_green_spaces.models import HamburgGreenAreas
+from utils.properties.units import get_unit_registry
 
 
 class InventoryAlgorithms(InventoryAlgorithmsBase):
     @classmethod
     def hamburg_park_production(cls, **kwargs):
-        keep_columns = ["anlagenname", "belegenheit", "gruenart", "nutzcode"]
+        catchment = Catchment.objects.get(id=kwargs.get("catchment_id"))
+        area_yield = kwargs["area_yield"]["value"]
 
-        kwargs.update({"source_model": HamburgGreenAreas})
-        kwargs.update({"keep_columns": keep_columns})
-        return super().avg_area_yield(**kwargs)
+        def park_rows(geometry, _filters):
+            for park in cls.clip_polygons(HamburgGreenAreas.objects.all(), geometry):
+                yield evaluator.FeatureRow(park["geom"], area_m2=park["area"])
+
+        spec = evaluator.StreamSpec(
+            base_kind=evaluator.BaseKind.AREA,
+            factors=(evaluator.Term("area_yield", area_yield, unit="kg / m**2"),),
+            row_source=park_rows,
+        )
+        result = evaluator.evaluate(spec, catchment.geom)
+        area, production = result["aggregated_values"]
+        kg_per_result_unit = 1000 if production["unit"] == "Mg" else 1
+        area.update(value=area["value"] * 10000, unit="m²")
+        production.update(value=production["value"] * kg_per_result_unit, unit="kg")
+        for feature in result["features"]:
+            feature["area"] = feature.pop("area_ha") * 10000
+            feature["yield_average"] = feature.pop("production") * kg_per_result_unit
+        result.pop("geom_type")
+        return result
 
     @classmethod
     def hamburg_roadside_tree_production(cls, **kwargs):
-        kwargs.update({"source_model": HamburgRoadsideTrees})
-        result = super().avg_point_yield(**kwargs)
+        catchment = Catchment.objects.get(id=kwargs.get("catchment_id"))
+        point_yield = kwargs["point_yield"]
+        registry = get_unit_registry()
+        yield_mg = point_yield["value"] / 1000
+        if registry is not None:
+            try:
+                yield_mg = (
+                    registry.Quantity(
+                        point_yield["value"], kwargs.get("yield_unit", "kg")
+                    )
+                    .to("megagram")
+                    .magnitude
+                )
+            except (ValueError, TypeError, AttributeError, LookupError):
+                pass
 
         scenario = Scenario.objects.get(id=kwargs.get("scenario_id"))
-        feedstock = resolve_feedstock_series(**kwargs)
-
-        result["aggregated_distributions"] = []
-        if feedstock is None:
-            return result
-
-        inv_shares = feedstock.inventoryamountshare_set.filter(
-            scenario=scenario
-        ).select_related("timestep__distribution")
-        if not inv_shares.exists():
-            return result
-
-        temporal_distribution = inv_shares.first().timestep.distribution
-
-        distribution = Distribution(
-            temporal_distribution,
-            name="Seasonal production per component",
+        profile, composition = _tree_profile(
+            scenario, resolve_feedstock_series(**kwargs)
         )
-
-        total_production = 0
-        for agg_val in result["aggregated_values"]:
-            if agg_val["name"] == "Total production":
-                total_production = agg_val["value"]
-        temp_dist = {share.timestep_id: share.average for share in inv_shares}
-        component_measurements = ComponentMeasurement.objects.filter(
-            sample__series=feedstock,
-            group__name="Macro Components",
-        ).select_related("sample__timestep__distribution", "component")
-
-        seasonal_measurements = [
-            m
-            for m in component_measurements
-            if m.sample.timestep.distribution_id == temporal_distribution.id
-        ]
-
-        if seasonal_measurements:
-            for measurement in seasonal_measurements:
-                amount_share = temp_dist.get(measurement.sample.timestep.id)
-                if amount_share is None:
-                    continue
-                value = (
-                    float(measurement.average)
-                    * float(amount_share)
-                    * float(total_production)
-                )
-                distribution.add_share(
-                    measurement.sample.timestep, measurement.component, value
-                )
-        else:
-            average_measurements = [
-                m
-                for m in component_measurements
-                if m.sample.timestep.distribution.name == "Average"
+        spec = evaluator.StreamSpec(
+            base_kind=evaluator.BaseKind.FEATURE_COUNT,
+            geodataset=GeoDataset(model_name=HamburgRoadsideTrees.__name__),
+            factors=(evaluator.Term("point_yield", yield_mg, unit="Mg / year"),),
+            temporal_profile=profile,
+            composition=composition,
+        )
+        result = evaluator.evaluate(spec, catchment.geom)
+        for feature in result["features"]:
+            feature.pop("production")
+            feature["point_yield_average"] = point_yield["value"]
+            feature["point_yield_standard_deviation"] = point_yield[
+                "standard_deviation"
             ]
-            for inv_share in inv_shares:
-                for measurement in average_measurements:
-                    value = (
-                        float(measurement.average)
-                        * float(inv_share.average)
-                        * float(total_production)
-                    )
-                    distribution.add_share(
-                        inv_share.timestep, measurement.component, value
-                    )
-
-        result["aggregated_distributions"].append(distribution.serialize())
-
+        result.pop("geom_type")
         return result
+
+
+def _tree_profile(scenario, feedstock):
+    if feedstock is None:
+        return None, None
+    inv_shares = list(
+        feedstock.inventoryamountshare_set.filter(scenario=scenario)
+        .select_related("timestep__distribution")
+        .order_by("pk")
+    )
+    if not inv_shares:
+        return None, None
+
+    distribution = inv_shares[0].timestep.distribution
+    profile = evaluator.TemporalProfileSpec(
+        distribution,
+        tuple(
+            evaluator.TemporalShareSpec(share.timestep, share.average)
+            for share in inv_shares
+        ),
+    )
+    measurements = ComponentMeasurement.objects.filter(
+        sample__series=feedstock,
+        group__name="Macro Components",
+    ).select_related("sample__timestep__distribution", "component")
+    composition = evaluator.CompositionSpec(
+        tuple(
+            evaluator.CompositionMeasurementSpec(
+                component=m.component,
+                fraction=m.average,
+                timestep=m.sample.timestep,
+                distribution_id=m.sample.timestep.distribution_id,
+                distribution_name=m.sample.timestep.distribution.name,
+            )
+            for m in measurements
+            if m.sample.timestep.distribution_id == distribution.id
+            or m.sample.timestep.distribution.name == "Average"
+        )
+    )
+    return profile, composition
 
 
 __all__ = ["InventoryAlgorithms"]

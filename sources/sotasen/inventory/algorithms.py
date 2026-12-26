@@ -25,6 +25,8 @@ mapping keyed by the parameter's ``short_name``.
 
 import json
 from collections.abc import Mapping
+from dataclasses import replace
+from functools import cache
 
 from django.contrib.gis.geos import (
     GeometryCollection,
@@ -34,6 +36,7 @@ from django.contrib.gis.geos import (
 )
 from django.core.exceptions import ImproperlyConfigured
 
+from inventories import evaluator
 from inventories.algorithms import InventoryAlgorithmsBase
 from inventories.models import ScenarioInventoryConfiguration
 from maps.models import Catchment, GeoDataset
@@ -96,78 +99,58 @@ class InventoryAlgorithms(InventoryAlgorithmsBase):
                 raise ValueError("A catchment boundary is required for evaluation.")
             catchment_geom = catchment_geom.transform(4326, clone=True)
 
-        feature_collection = adapter.get_geojson_feature_collection(
-            query_params={LAND_USE_FIELD: GRASSLAND_LAND_USE}
+        @cache
+        def grassland_rows(geometry, filters):
+            return _grassland_rows(adapter, geometry, filters)
+
+        factors = (
+            evaluator.Term("dry_matter_yield", dry_matter_yield, unit="Mg / ha / year"),
+            evaluator.Term("crude_protein_fraction", crude_protein_fraction),
+            evaluator.Term("protein_recovery_fraction", protein_recovery_fraction),
         )
-
-        result = {
-            "aggregated_values": [],
-            "aggregated_distributions": [],
-            "features": [],
-        }
-        if catchment_geom is not None:
+        spec = evaluator.StreamSpec(
+            base_kind=evaluator.BaseKind.COLUMN_SUM,
+            geodataset=geodataset,
+            base_column=AREA_FIELD,
+            base_unit="ha",
+            filters=(evaluator.Condition(LAND_USE_FIELD, "eq", GRASSLAND_LAND_USE),),
+            factors=factors[:1],
+            row_source=grassland_rows,
+        )
+        result = evaluator.evaluate(spec, catchment_geom)
+        crude_protein = evaluator.evaluate(
+            replace(spec, factors=factors[:2]), catchment_geom
+        )
+        recovered_protein = evaluator.evaluate(
+            replace(spec, factors=factors), catchment_geom
+        )
+        area, _ = result["aggregated_values"]
+        area["name"] = "Grassland area"
+        for name, stream in (
+            ("Crude protein in biomass", crude_protein),
+            ("Recovered protein", recovered_protein),
+        ):
+            result["aggregated_values"].append(
+                {**stream["aggregated_values"][1], "name": name}
+            )
+        rows = (
+            row
+            for row in grassland_rows(catchment_geom, spec.filters)
+            if row.geom is not None
+        )
+        for feature, recovered, row in zip(
+            result["features"], recovered_protein["features"], rows, strict=True
+        ):
+            feature.update(
+                land_use=str(row.attributes.get(LAND_USE_FIELD) or ""),
+                area_ha=feature.pop("value"),
+                dry_matter_mg_a=feature.pop("production"),
+                recovered_protein_mg_a=recovered["production"],
+            )
+        if catchment_geom is None:
+            result.pop("geom_type")
+        else:
             result["geom_type"] = "MultiPolygon"
-
-        total_area_ha = 0.0
-        for feature in feature_collection.get("features", []):
-            properties = feature.get("properties") or {}
-            area_raw = properties.get(AREA_FIELD)
-            area_ha = float(area_raw) if area_raw is not None else 0.0
-            geometry = feature.get("geometry")
-            if geometry is None:
-                if catchment_geom is None:
-                    total_area_ha += area_ha
-                continue
-            geom = GEOSGeometry(
-                geometry if isinstance(geometry, str) else json.dumps(geometry),
-                srid=4326,
-            )
-            if catchment_geom is not None:
-                polygons = cls._polygon_parts(geom.intersection(catchment_geom))
-                if not polygons:
-                    continue
-                clipped = MultiPolygon(polygons, srid=4326)
-                parcel_area = geom.transform(AREA_SRID, clone=True).area
-                clipped_area = clipped.transform(AREA_SRID, clone=True).area
-                area_ha *= clipped_area / parcel_area
-                geom = clipped
-            total_area_ha += area_ha
-            result["features"].append(
-                {
-                    "geom": geom,
-                    "land_use": str(properties.get(LAND_USE_FIELD) or ""),
-                    "area_ha": area_ha,
-                    "dry_matter_mg_a": area_ha * dry_matter_yield,
-                    "recovered_protein_mg_a": area_ha
-                    * dry_matter_yield
-                    * crude_protein_fraction
-                    * protein_recovery_fraction,
-                }
-            )
-
-        total_dry_matter = total_area_ha * dry_matter_yield
-        total_crude_protein = total_dry_matter * crude_protein_fraction
-        total_recovered_protein = total_crude_protein * protein_recovery_fraction
-
-        result["aggregated_values"] = [
-            {"name": "Grassland area", "value": total_area_ha, "unit": "ha"},
-            {
-                "name": "Total production",
-                "value": total_dry_matter,
-                "unit": "Mg/a",
-            },
-            {
-                "name": "Crude protein in biomass",
-                "value": total_crude_protein,
-                "unit": "Mg/a",
-            },
-            {
-                "name": "Recovered protein",
-                "value": total_recovered_protein,
-                "unit": "Mg/a",
-            },
-        ]
-
         return result
 
     @classmethod
@@ -223,6 +206,41 @@ class InventoryAlgorithms(InventoryAlgorithmsBase):
         ):
             if not 0 < fraction <= 1:
                 raise ValueError(f"{name} must be in the range (0, 1].")
+
+
+def _grassland_rows(adapter, catchment_geom, filters):
+    feature_collection = adapter.get_geojson_feature_collection(
+        query_params={condition.column: condition.value for condition in filters}
+    )
+    rows = []
+    for feature in feature_collection.get("features", []):
+        properties = feature.get("properties") or {}
+        area_raw = properties.get(AREA_FIELD)
+        area_ha = float(area_raw) if area_raw is not None else 0.0
+        geometry = feature.get("geometry")
+        if geometry is None:
+            if catchment_geom is None:
+                rows.append(evaluator.FeatureRow(None, attributes=properties))
+            continue
+        geom = GEOSGeometry(
+            geometry if isinstance(geometry, str) else json.dumps(geometry),
+            srid=4326,
+        )
+        if catchment_geom is not None:
+            polygons = InventoryAlgorithms._polygon_parts(
+                geom.intersection(catchment_geom)
+            )
+            if not polygons:
+                continue
+            clipped = MultiPolygon(polygons, srid=4326)
+            parcel_area = geom.transform(AREA_SRID, clone=True).area
+            clipped_area = clipped.transform(AREA_SRID, clone=True).area
+            area_ha *= clipped_area / parcel_area
+            geom = clipped
+        rows.append(
+            evaluator.FeatureRow(geom, attributes={**properties, AREA_FIELD: area_ha})
+        )
+    return rows
 
 
 __all__ = ["InventoryAlgorithms"]

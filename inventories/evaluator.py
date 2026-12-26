@@ -15,6 +15,7 @@ or looked up in a lookup table (optionally with time and component dimensions).
 """
 
 import math
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -168,6 +169,13 @@ class Condition:
 
 
 @dataclass(frozen=True)
+class FeatureRow:
+    geom: object
+    area_m2: float | None = None
+    attributes: dict | None = None
+
+
+@dataclass(frozen=True)
 class StreamSpec:
     base_kind: str
     geodataset: object = None
@@ -181,6 +189,9 @@ class StreamSpec:
     temporal_profile: TemporalProfileSpec | None = None
     composition: CompositionSpec | None = None
     material: object = None
+    # A case study can provide measurements from a custom source. The loader
+    # is responsible for applying the catchment and any stream filters.
+    row_source: Callable[[object, tuple], Iterable[FeatureRow]] | None = None
 
 
 def chain_base_unit(base_kind, base_unit=""):
@@ -248,9 +259,14 @@ def evaluate(spec, catchment_geom):
         raise ImproperlyConfigured(
             f"Unknown base quantity '{spec.base_kind}'."
         ) from None
-    if spec.base_kind in DATASET_BASE_KINDS and spec.geodataset is None:
+    if (
+        base_kind in DATASET_BASE_KINDS
+        and spec.geodataset is None
+        and spec.row_source is None
+    ):
         raise ImproperlyConfigured("This base quantity requires a geodataset.")
-    if base_kind == BaseKind.DIRECT and (spec.column_factors or spec.lookup_factors):
+    per_feature = spec.column_factors or spec.lookup_factors or spec.row_source
+    if base_kind == BaseKind.DIRECT and per_feature:
         raise ImproperlyConfigured(
             "Feature column and lookup table factors require a geodataset base."
         )
@@ -264,7 +280,7 @@ def evaluate(spec, catchment_geom):
             raise ImproperlyConfigured(
                 f"Unknown filter operator '{condition.operator}'."
             )
-    if spec.column_factors or spec.lookup_factors:
+    if per_feature:
         result = _evaluate_per_feature(spec, catchment_geom)
     else:
         result = measure(spec, catchment_geom)
@@ -379,13 +395,19 @@ def _evaluate_per_feature(spec, catchment_geom):
     for lf in spec.lookup_factors:
         needed_columns.extend(lf.key_columns)
 
-    rows = InventoryAlgorithms._intersecting_feature_rows(
-        spec.geodataset,
-        catchment_geom,
-        spec.filters,
-        columns=needed_columns,
-        clip_area=(base_kind == BaseKind.AREA),
-    )
+    if spec.row_source is not None:
+        rows = spec.row_source(catchment_geom, spec.filters)
+    else:
+        rows = (
+            FeatureRow(*row)
+            for row in InventoryAlgorithms._intersecting_feature_rows(
+                spec.geodataset,
+                catchment_geom,
+                spec.filters,
+                columns=needed_columns,
+                clip_area=(base_kind == BaseKind.AREA),
+            )
+        )
 
     scalar_factors = _chain(spec)
     scalar_factors_no_std = [{**f, "standard_deviation": None} for f in scalar_factors]
@@ -449,12 +471,15 @@ def _evaluate_per_feature(spec, catchment_geom):
     has_deviation = False
     total_base_raw = 0.0
     features = []
+    count = 0
 
-    for geom, area_m2, attrs in rows:
+    for row in rows:
+        count += 1
+        attrs = row.attributes or {}
         if base_kind == BaseKind.FEATURE_COUNT:
             feature_base = 1.0
         elif base_kind == BaseKind.AREA:
-            feature_base = float(area_m2 or 0.0)
+            feature_base = float(row.area_m2 or 0.0)
         else:
             raw_val = attrs.get(spec.base_column)
             try:
@@ -579,7 +604,9 @@ def _evaluate_per_feature(spec, catchment_geom):
             has_deviation = True
             total_variance += feature_indep_dev**2
 
-        feature = {"geom": geom, "production": feature_prod}
+        if row.geom is None:
+            continue
+        feature = {"geom": row.geom, "production": feature_prod}
         if base_kind == BaseKind.AREA:
             feature["area_ha"] = feature_base / 10000
         elif base_kind == BaseKind.COLUMN_SUM:
@@ -590,7 +617,7 @@ def _evaluate_per_feature(spec, catchment_geom):
 
     aggregated_values = []
     if base_kind == BaseKind.FEATURE_COUNT:
-        aggregated_values.append({"name": "Count", "value": len(rows), "unit": ""})
+        aggregated_values.append({"name": "Count", "value": count, "unit": ""})
         geom_type = "Point"
     elif base_kind == BaseKind.AREA:
         registry = get_unit_registry()
@@ -607,8 +634,12 @@ def _evaluate_per_feature(spec, catchment_geom):
         aggregated_values.append(
             {"name": "Sum", "value": total_base_raw, "unit": spec.base_unit or ""}
         )
-        geom_type = _GEOMETRY_TYPES.get(
-            InventoryAlgorithms.geometry_family(spec.geodataset), "Point"
+        geom_type = (
+            _GEOMETRY_TYPES.get(
+                InventoryAlgorithms.geometry_family(spec.geodataset), "Point"
+            )
+            if spec.row_source is None
+            else None
         )
 
     aggregated_values.append(
@@ -645,7 +676,7 @@ def _apply_temporal_and_composition(spec, result):
         temporal_dist = profile.distribution
         share_by_ts = {s.timestep.id: float(s.share) for s in profile.shares}
 
-        if spec.composition is not None and spec.composition.measurements:
+        if spec.composition is not None:
             distribution = Distribution(
                 temporal_dist, name="Seasonal production per component"
             )
