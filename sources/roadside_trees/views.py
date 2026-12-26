@@ -1,4 +1,4 @@
-from django.http import JsonResponse
+from django.http import HttpResponseRedirect, JsonResponse
 from django.urls import reverse, reverse_lazy
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
@@ -8,15 +8,25 @@ from django.views.generic import TemplateView
 
 from maps.views import CatchmentAutocompleteView, GeoDataSetPublishedFilteredMapView
 from sources.roadside_trees.coverage import (
-    inventory_coverage,
-    inventory_record,
-    inventory_revision,
-    published_inventories,
+    dataset_coverage,
+    dataset_record,
+    dataset_revision,
+    published_datasets,
 )
 from sources.roadside_trees.coverage_filters import RoadsideTreeMapFilters
 from sources.roadside_trees.filters import HamburgRoadsideTreesFilterSet
 from utils.file_export.views import GenericUserCreatedObjectExportView
 from utils.views import BreadcrumbContextMixin
+
+
+def _dataset_query(query):
+    """Accept the former filter name in shared map and coverage links."""
+    if "inventory" not in query:
+        return query
+    params = query.copy()
+    params.setdefault("dataset", params["inventory"])
+    del params["inventory"]
+    return params
 
 
 @method_decorator(never_cache, name="dispatch")
@@ -26,15 +36,21 @@ class PublishedRoadsideTreeMapView(BreadcrumbContextMixin, TemplateView):
     breadcrumb_module_url = reverse_lazy("maps-explorer")
     breadcrumb_page_title = "Roadside trees"
 
+    def get(self, request, *args, **kwargs):
+        if "inventory" in request.GET:
+            url = reverse("roadside-tree-map", query=_dataset_query(request.GET))
+            return HttpResponseRedirect(url)
+        return super().get(request, *args, **kwargs)
+
     def get_context_data(self, **kwargs):
-        inventories = published_inventories()
-        filters = RoadsideTreeMapFilters(inventories, self.request.GET)
-        query = {"revision": inventory_revision(inventories)}
+        datasets = published_datasets()
+        filters = RoadsideTreeMapFilters(datasets, self.request.GET)
+        query = {"revision": dataset_revision(datasets)}
         if filters.is_valid():
             query.update(filters.active)
         notices = dict.fromkeys(
             line
-            for d in inventories.values()
+            for d in datasets.values()
             for line in d.display_attribution.splitlines()
             if line
         )
@@ -42,13 +58,13 @@ class PublishedRoadsideTreeMapView(BreadcrumbContextMixin, TemplateView):
             **kwargs,
             map_title=self.breadcrumb_page_title,
             explorer_url=self.breadcrumb_module_url,
-            inventories=inventories.values(),
+            datasets=datasets.values(),
             tree_filters=filters,
             notices=notices,
             map_config={
                 "coverageUrl": reverse("roadside-tree-coverage", query=query),
-                "inventoryRecords": True,
-                "inventoryFilters": filters.inventory_filters,
+                "multiDataset": True,
+                "datasetFilters": filters.dataset_filters,
             },
         )
 
@@ -56,24 +72,24 @@ class PublishedRoadsideTreeMapView(BreadcrumbContextMixin, TemplateView):
 @never_cache
 @require_safe
 def roadside_tree_coverage(request):
-    inventories = published_inventories()
+    datasets = published_datasets()
     revision = request.GET.get("revision")
-    if revision is not None and revision != inventory_revision(inventories):
-        return JsonResponse({"error": "Published inventories changed."}, status=409)
-    form = RoadsideTreeMapFilters(inventories, request.GET)
+    if revision is not None and revision != dataset_revision(datasets):
+        return JsonResponse({"error": "Published datasets changed."}, status=409)
+    form = RoadsideTreeMapFilters(datasets, _dataset_query(request.GET))
     if not form.is_valid():
         return JsonResponse({"error": "Invalid or unavailable filters."}, status=400)
-    inventories, filters = form.select(inventories)
+    datasets, filters = form.select(datasets)
     if "record" in request.GET:
-        data = inventory_record(inventories, request.GET["record"], filters)
+        data = dataset_record(datasets, request.GET["record"], filters)
     elif request.method == "HEAD" and "bbox" not in request.GET:
         # Leaflet already has the overview. Only its publication revision
         # needs checking before it can be drawn again.
         data = {}
     else:
-        data = inventory_coverage(inventories, request.GET.get("bbox"), filters)
+        data = dataset_coverage(datasets, request.GET.get("bbox"), filters)
     response = JsonResponse(data)
-    credits = reverse("roadside-tree-map") + "#inventories"
+    credits = reverse("roadside-tree-map") + "#datasets"
     response["Link"] = f'<{request.build_absolute_uri(credits)}>; rel="describedby"'
     return response
 

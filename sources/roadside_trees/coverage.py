@@ -1,4 +1,4 @@
-"""Coverage of independently published roadside-tree inventories."""
+"""Coverage of independently published roadside-tree datasets."""
 
 import hashlib
 import json
@@ -44,11 +44,11 @@ HAMBURG_LABELS = {
 }
 
 
-def published_inventories():
+def published_datasets():
     # Classify by the frozen import specification, not the editable title.
     # Collections have no import run and would double-count their members.
     imported = Q(
-        inventory_slug__startswith="de-roadside-trees-",
+        source_slug__startswith="de-roadside-trees-",
         external_snapshot__import_run__status=GeoDatasetImportRun.Status.SUCCEEDED,
         runtime_configuration__backend_type="local_relation",
         runtime_configuration__schema_name=SCHEMA,
@@ -59,15 +59,15 @@ def published_inventories():
     legacy = (
         Q(model_name=HAMBURG) | Q(runtime_configuration__runtime_model_name=HAMBURG)
     ) & ~Q(runtime_configuration__backend_type="local_relation")
-    datasets = (
+    candidates = (
         GeoDataset.objects.published()
         .accessible_by_user(AnonymousUser())
         .select_related("runtime_configuration")
         .annotate(
-            inventory_slug=F(
+            source_slug=F(
                 "external_snapshot__import_run__extraction_specification__source__slug"
             ),
-            inventory_schema=F(
+            imported_schema=F(
                 "external_snapshot__import_run__extraction_specification__columns"
             ),
         )
@@ -75,39 +75,35 @@ def published_inventories():
         .exclude(description__icontains="Publication on hold.")
         .order_by("name", "pk")
     )
-    inventories = {}
-    for dataset in datasets:
+    datasets = {}
+    for dataset in candidates:
         config = dataset.get_runtime_configuration()
         if config and config.backend_type == "local_relation":
             relation = get_dataset_runtime_adapter(dataset).relation_identifier
-            dataset.inventory_label = dataset.name.removeprefix("Roadside Trees — ")
+            dataset.map_label = dataset.name.removeprefix("Roadside Trees — ")
         elif dataset.get_runtime_model_name() == HAMBURG:
             relation = HAMBURG_TABLE
-            dataset.inventory_label = "Hamburg"
+            dataset.map_label = "Hamburg"
             dataset.filter_columns = HAMBURG_COLUMNS
         else:
             continue
-        inventories.setdefault(relation, dataset)
+        datasets.setdefault(relation, dataset)
 
-    # The imported Hamburg inventory is a copy of the legacy model table.
-    if any(
-        d.inventory_slug == "de-roadside-trees-hamburg" for d in inventories.values()
-    ):
-        inventories.pop(HAMBURG_TABLE, None)
-    elif HAMBURG_TABLE in inventories:
+    # The imported Hamburg dataset is a copy of the legacy model table.
+    if any(d.source_slug == "de-roadside-trees-hamburg" for d in datasets.values()):
+        datasets.pop(HAMBURG_TABLE, None)
+    elif HAMBURG_TABLE in datasets:
         # The legacy table changes in place. Share the same version between
         # the browser revision check and Redis, with one aggregate per request.
-        legacy = inventories[HAMBURG_TABLE]
-        legacy.inventory_version = HamburgRoadsideTreeViewSet().get_dataset_version(
-            None
-        )
+        legacy = datasets[HAMBURG_TABLE]
+        legacy.dataset_version = HamburgRoadsideTreeViewSet().get_dataset_version(None)
     imported_filter_columns(
-        {d.pk: d for r, d in inventories.items() if r != HAMBURG_TABLE}
+        {d.pk: d for r, d in datasets.items() if r != HAMBURG_TABLE}
     )
-    return inventories
+    return datasets
 
 
-def inventory_revision(inventories):
+def dataset_revision(datasets):
     # Bind viewport and detail requests to the credits shown on the page.
     # Bibliography links always resolve against the live dataset detail.
     entries = [
@@ -120,20 +116,21 @@ def inventory_revision(inventories):
             d.description,
             d.filter_columns,
         )
-        for relation, d in inventories.items()
+        for relation, d in datasets.items()
     ]
-    return hashlib.sha256(json.dumps(entries).encode()).hexdigest()
+    # Open tabs using the previous record format must reload before reading popups.
+    return hashlib.sha256(json.dumps({"datasets": entries}).encode()).hexdigest()
 
 
-def inventory_record(inventories, key, filters):
+def dataset_record(datasets, key, filters):
     if not re.fullmatch(r"[0-9]{1,19}:[0-9]{1,19}", key):
         raise BadRequest("Expected dataset and feature IDs.")
     dataset_id, feature_id = map(int, key.split(":"))
-    relations = {d.pk: r for r, d in inventories.items()}
+    relations = {d.pk: r for r, d in datasets.items()}
     relation = relations.get(dataset_id)
     if relation is None or feature_id > 2**63 - 1:
         raise Http404
-    dataset = inventories[relation]
+    dataset = datasets[relation]
     if filters:
         predicate, params = filter_predicate(dataset, filters)
         with connection.cursor() as cursor:
@@ -161,7 +158,7 @@ def inventory_record(inventories, key, filters):
             "geodataset-feature-detail", args=[dataset_id, feature_id]
         )
     return {
-        "inventory": dataset.name,
+        "dataset": dataset.name,
         "fields": [
             {"column": column, "label": label} for column, label in labels.items()
         ],
@@ -170,11 +167,11 @@ def inventory_record(inventories, key, filters):
     }
 
 
-def _union(inventories, filters):
-    # Only quoted relations and integer PKs from published_inventories.
+def _union(datasets, filters):
+    # Only quoted relations and integer PKs from published_datasets.
     # UNION ALL lets PostGIS apply the viewport to each GiST index.
     selects, params = [], []
-    for relation, dataset in inventories.items():
+    for relation, dataset in datasets.items():
         sql = f"SELECT geom, id, {dataset.pk:d} AS dataset_id FROM {relation}"
         predicate, values = filter_predicate(dataset, filters)
         conditions = [predicate] if predicate else []
@@ -191,7 +188,7 @@ def _union(inventories, filters):
 def _grid_key(relation, dataset, filters=None):
     # Imported tables are immutable and content-addressed.
     if relation == HAMBURG_TABLE:
-        version = "hamburg:" + dataset.inventory_version
+        version = "hamburg:" + dataset.dataset_version
     else:
         version = dataset.runtime_configuration.relation_name
     key = f"roadside-tree-grid:v2:{OVERVIEW_SCALE}:{version}"
@@ -202,19 +199,17 @@ def _grid_key(relation, dataset, filters=None):
     return key
 
 
-def _viewport_inventories(inventories, bounds, cache, filters):
+def _viewport_datasets(datasets, bounds, cache, filters):
     # Avoid planning a UNION across the entire country for every pan.
     # Keep uncached tables and mutable Hamburg, which may have new points.
     keys = {
-        r: _grid_key(r, d, filters)
-        for r, d in inventories.items()
-        if r != HAMBURG_TABLE
+        r: _grid_key(r, d, filters) for r, d in datasets.items() if r != HAMBURG_TABLE
     }
     cached = cache.get_many(list(keys.values()))
     west, south, east, north = (math.floor(v * OVERVIEW_SCALE) for v in bounds)
     # Include adjacent cells since dense queries count whole grid cells.
     candidates = {}
-    for relation, dataset in inventories.items():
+    for relation, dataset in datasets.items():
         cells = cached.get(keys.get(relation))
         if cells is None or any(
             west - 1 <= x <= east + 1 and south - 1 <= y <= north + 1
@@ -224,21 +219,21 @@ def _viewport_inventories(inventories, bounds, cache, filters):
     return candidates
 
 
-def inventory_coverage(inventories, bbox, filters):
+def dataset_coverage(datasets, bbox, filters):
     cache = get_geojson_cache()
     if bbox is not None:
         bounds = viewport_bounds(bbox)
-        candidates = _viewport_inventories(inventories, bounds, cache, filters)
+        candidates = _viewport_datasets(datasets, bounds, cache, filters)
         relation, params = _union(candidates, filters)
         return point_viewport(
             relation, bounds, include_dataset=True, relation_params=params
         )
 
-    # Cache only cell counts per inventory. Reassemble the public set on every
+    # Cache only cell counts per dataset. Reassemble the public set on every
     # request so a publication change never needs a shared cache flush.
-    keys = {d.pk: _grid_key(r, d, filters) for r, d in inventories.items()}
+    keys = {d.pk: _grid_key(r, d, filters) for r, d in datasets.items()}
     grids = cache.get_many(list(keys.values()))
-    missing = {r: d for r, d in inventories.items() if keys[d.pk] not in grids}
+    missing = {r: d for r, d in datasets.items() if keys[d.pk] not in grids}
     if missing:
         fresh = {keys[d.pk]: [] for d in missing.values()}
         relation, params = _union(missing, filters)

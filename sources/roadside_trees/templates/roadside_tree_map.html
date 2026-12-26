@@ -15,7 +15,7 @@
 {% endblock map_card_header %}
 
 {% block map_card_header_actions %}
-    {% if inventories %}
+    {% if datasets %}
         <button id="tree-filter-toggle"
                 class="btn btn-primary btn-sm d-lg-none"
                 type="button"
@@ -61,7 +61,7 @@
 {% endblock map_card_footer %}
 
 {% block user_actions %}
-    {% if inventories %}
+    {% if datasets %}
         <form id="tree-filters"
               class="offcanvas-lg offcanvas-end"
               aria-labelledby="tree-filter-title"
@@ -85,10 +85,10 @@
                             aria-label="Close filters"></button>
                 </div>
                 <div class="card-body d-flex flex-column gap-3">
-                    {% if inventories|length > 1 or tree_filters.inventory.value %}
-                        <div data-filter-label="Inventory">
-                            <label class="form-label" for="{{ tree_filters.inventory.id_for_label }}">Inventory</label>
-                            {{ tree_filters.inventory }}
+                    {% if datasets|length > 1 or tree_filters.dataset.value %}
+                        <div data-filter-label="{{ tree_filters.dataset.label }}">
+                            <label class="form-label" for="{{ tree_filters.dataset.id_for_label }}">{{ tree_filters.dataset.label }}</label>
+                            {{ tree_filters.dataset }}
                         </div>
                     {% endif %}
                     {% if tree_filters.tree %}
@@ -129,20 +129,20 @@
             </div>
         </form>
     {% endif %}
-    <section id="inventories" class="card shadow brit-scroll-target" aria-labelledby="inventory-heading">
+    <section id="datasets" class="card shadow brit-scroll-target" aria-labelledby="dataset-heading">
         <div class="card-body">
-            <h5 class="card-title" id="inventory-heading">Published inventories ({{ inventories|length }})</h5>
-            {% if inventories %}
+            <h5 class="card-title" id="dataset-heading">Published datasets ({{ datasets|length }})</h5>
+            {% if datasets %}
                 <p class="small text-body-secondary mb-0">
                     Blank areas have no records for the current selection.
-                    {% if inventories|length > 1 %}Surveys may overlap or cover different years.{% endif %}
+                    {% if datasets|length > 1 %}Surveys may overlap or cover different years.{% endif %}
                 </p>
             {% else %}
-                <p class="mb-0">No published roadside-tree inventories are available.</p>
+                <p class="mb-0">No published roadside-tree datasets are available.</p>
             {% endif %}
         </div>
-        <ul class="list-group list-group-flush small coverage-inventories">
-            {% for dataset in inventories %}
+        <ul class="list-group list-group-flush small coverage-datasets">
+            {% for dataset in datasets %}
                 <li class="list-group-item text-break">
                     <a class="fw-semibold d-block" href="{{ dataset.get_map_url }}">
                         {% if dataset.model_name == "HamburgRoadsideTrees" %}Hamburg{% else %}{{ dataset.name }}{% endif %}
@@ -164,7 +164,7 @@
         document.getElementById('coverage-status').textContent = 'Check your filters.';
     {% else %}
         const coverage = createPointCoverage(map, mapConfig, L.canvas({padding: 0.5}));
-        {% if inventories %}
+        {% if datasets %}
             initRoadsideTreeFilters(coverage, mapConfig);
         {% else %}
             coverage.show(false);

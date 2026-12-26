@@ -1,5 +1,10 @@
 "use strict";
 
+// Earlier coverage responses linked to the credits under this fragment.
+if (window.location.hash === '#inventories') {
+    window.location.replace('#datasets');
+}
+
 function initRoadsideTreeFilters(coverage, config) {
     const form = document.getElementById('tree-filters');
     const active = document.getElementById('tree-active-filters');
@@ -18,11 +23,11 @@ function initRoadsideTreeFilters(coverage, config) {
     // Only form parameters are editable. Keep the server's revision on every request.
     for (const field of fields) endpoint.searchParams.delete(field.name);
 
-    function updateAvailableFilters(inventory) {
-        const available = config.inventoryFilters[inventory];
+    function updateAvailableFilters(dataset) {
+        const available = config.datasetFilters[dataset];
         for (const group of groups) {
             const name = group.fields[0].name.replace(/_min$/, '');
-            if (name === 'inventory') continue;
+            if (name === 'dataset') continue;
             const hidden = Boolean(available && !available.includes(name));
             group.element.hidden = hidden;
             for (const field of group.fields) field.disabled = hidden;
@@ -55,7 +60,7 @@ function initRoadsideTreeFilters(coverage, config) {
     function apply(params, push) {
         const query = new URLSearchParams();
         const url = new URL(endpoint);
-        updateAvailableFilters(params.get('inventory'));
+        updateAvailableFilters(params.get('dataset'));
         for (const field of fields) {
             field.setCustomValidity('');
             field.value = field.disabled ? '' : params.get(field.name) || '';
@@ -88,7 +93,7 @@ function initRoadsideTreeFilters(coverage, config) {
     }
 
     form.addEventListener('input', event => {
-        if (event.target.name === 'inventory') updateAvailableFilters(event.target.value);
+        if (event.target.name === 'dataset') updateAvailableFilters(event.target.value);
         clear.disabled = false;
         for (const field of fields) field.setCustomValidity('');
     });
@@ -114,7 +119,7 @@ function initRoadsideTreeFilters(coverage, config) {
     clear.addEventListener('click', () => apply(new URLSearchParams(), true));
     const restore = () => apply(new URLSearchParams(window.location.search), false);
     window.addEventListener('popstate', restore);
-    config.onInventoriesChanged = () => {
+    config.onDatasetsChanged = () => {
         window.removeEventListener('popstate', restore);
         document.getElementById('tree-filter-toggle').remove();
         active.remove();

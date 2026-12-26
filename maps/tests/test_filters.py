@@ -46,12 +46,12 @@ class GeoDataSetFilterTestCase(TestCase):
             publication_status="published",
         )
         cls.source = Source.objects.create(
-            title="Tree inventory",
+            title="Tree dataset",
             owner=cls.owner,
             publication_status="published",
         )
         cls.other_source = Source.objects.create(
-            title="Greenhouse inventory",
+            title="Greenhouse dataset",
             owner=cls.owner,
             publication_status="published",
         )

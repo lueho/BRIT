@@ -158,7 +158,7 @@ test("shared locations offer each record once and ignore stale record responses"
     assert.deepEqual(popup.content.children[0].children, [3]);
 });
 
-test("inventory records with the same local ID stay distinct and a publication change clears the map", async () => {
+test("records with the same local ID in different datasets stay distinct and a publication change clears the map", async () => {
     const locations = {
         options: [],
         replaceChildren(...options) { this.options = options; this.value = options[0]?.value; },
@@ -173,7 +173,7 @@ test("inventory records with the same local ID stay distinct and a publication c
         "coverage-status": {}, "coverage-legend": {}, "coverage-total": {},
         "coverage-browse": browse,
         "coverage-reset": {textContent: "Full extent"},
-        "inventories": {remove() { delete elements.inventories; }},
+        "datasets": {remove() { delete elements.datasets; }},
         "coverage-notices": {remove() { delete elements["coverage-notices"]; }},
     };
     const requests = [];
@@ -231,12 +231,12 @@ test("inventory records with the same local ID stay distinct and a publication c
             const params = url.searchParams;
             requests.push([params.get("revision"), params.get("record"), options.cache]);
             const id = params.get("record");
-            const data = id ? {inventory: "Survey " + id, detailsUrl: "/trees/" + id}
+            const data = id ? {dataset: "Survey " + id, detailsUrl: "/trees/" + id}
                 : params.has("bbox") ? {points: [[9, 53, 1, 3], [9, 53, 1, 7]]}
                     : {scale: 100, cells: [[900, 5300, 2]]};
             return {ok: true, json: async () => data};
         },
-        buildFeaturePopupContent: record => record.inventory,
+        buildFeaturePopupContent: record => record.dataset,
     });
     function shape() {
         return {
@@ -247,7 +247,7 @@ test("inventory records with the same local ID stay distinct and a publication c
         };
     }
     vm.runInContext(source, context);
-    const config = {coverageUrl: "/coverage/?revision=abc", inventoryRecords: true};
+    const config = {coverageUrl: "/coverage/?revision=abc", multiDataset: true};
     await context.createPointCoverage(map, config).show(true);
     assert.equal(browse.hidden, false);
     assert.equal(locations.options.length, 0);
@@ -300,8 +300,8 @@ test("inventory records with the same local ID stay distinct and a publication c
     assert.equal(popup.content, null);
     assert.equal(map.moveend, undefined);
     assert.equal(context.document.visibilitychange, undefined);
-    assert.match(elements["coverage-status"].textContent, /changed/);
-    assert.equal(elements.inventories, undefined);
+    assert.equal(elements["coverage-status"].textContent, "Published datasets changed.");
+    assert.equal(elements.datasets, undefined);
     assert.equal(elements["coverage-notices"], undefined);
     assert.equal(elements["coverage-reset"].textContent, "Reload map");
     assert.equal(elements["coverage-total"].textContent, "");
@@ -325,7 +325,7 @@ test("an empty filtered overview stays empty at point zoom and allows clearing f
         options: {}, on(name, fn) { this[name] = fn; }, off() {}, closePopup() {},
         getZoom: () => 15, getBounds: () => ({}),
     };
-    const config = {coverageUrl: "/coverage/?tree=missing", inventoryRecords: true, filtered: true};
+    const config = {coverageUrl: "/coverage/?tree=missing", multiDataset: true, filtered: true};
     const view = context.createPointCoverage(map, config);
     await view.show(false);
     await map.moveend();

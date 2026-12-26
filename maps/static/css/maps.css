@@ -7,7 +7,7 @@
 }
 
 @media (min-width: 768px) {
-    .coverage-inventories {
+    .coverage-datasets {
         max-height: 55vh;
         overflow-y: auto;
     }
