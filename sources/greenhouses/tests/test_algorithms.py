@@ -1,7 +1,10 @@
+from unittest.mock import patch
+
 from django.contrib.gis.geos import GEOSGeometry, Point
 from django.test import TestCase
 
 from distributions.models import TemporalDistribution, Timestep
+from inventories import evaluator
 from inventories.models import Scenario
 from maps.models import Catchment, Region
 from materials.models import Material, MaterialComponent, SampleSeries
@@ -95,17 +98,41 @@ class NantesGreenhouseProductionTestCase(TestCase):
         self.assertEqual(aggregated_value(result, "Total growth area"), 0)
         self.assertEqual(aggregated_value(result, "Total production"), 0)
 
-    def test_group_surface_and_production_are_aggregated(self):
+    @patch("inventories.evaluator.evaluate", wraps=evaluator.evaluate)
+    def test_group_surface_and_production_are_aggregated(self, evaluate):
         self._greenhouse(surface_ha=2.0)
         self._greenhouse(surface_ha=3.0)
 
         result = self._run()
 
+        evaluate.assert_called_once()
+        self.assertEqual(
+            evaluate.call_args.args[0].base_kind, evaluator.BaseKind.COLUMN_SUM
+        )
         self.assertEqual(
             aggregated_value(result, "Number of considered greenhouses"), 2
         )
         self.assertEqual(aggregated_value(result, "Total growth area"), 5.0)
         self.assertEqual(aggregated_value(result, "Total production"), 2.5)
+        self.assertEqual(
+            [value["unit"] for value in result["aggregated_values"]],
+            ["", "ha", "Mg/a"],
+        )
+
+    def test_outside_features_are_shown_but_excluded_from_production(self):
+        self._greenhouse(surface_ha=2.0)
+        outside = self._greenhouse(surface_ha=5.0)
+        outside.geom = Point(-0.5, 47.5, srid=4326)
+        outside.save(update_fields=["geom"])
+
+        result = self._run()
+
+        self.assertEqual(len(result["features"]), 2)
+        self.assertEqual(
+            aggregated_value(result, "Number of considered greenhouses"), 1
+        )
+        self.assertEqual(aggregated_value(result, "Total growth area"), 2.0)
+        self.assertEqual(aggregated_value(result, "Total production"), 1.0)
 
     def test_group_surface_is_spread_over_growth_shares(self):
         """Pins the seasonal production per component: surface x growth share."""
@@ -129,6 +156,7 @@ class NantesGreenhouseProductionTestCase(TestCase):
         )
         self.assertEqual(aggregated_value(result, "Total growth area"), 0)
         self.assertEqual(aggregated_value(result, "Total production"), 0)
+        self.assertEqual(result["aggregated_distributions"][0]["sets"], [])
 
     def test_material_without_sample_series_returns_zero_result(self):
         """A feedstock material without a temporal profile yields a complete
@@ -147,6 +175,7 @@ class NantesGreenhouseProductionTestCase(TestCase):
 
         self.assertEqual(result["geom_type"], "Point")
         self.assertEqual(result["features"], [])
+        self.assertEqual(result["aggregated_distributions"], [])
         self.assertEqual(
             aggregated_value(result, "Number of considered greenhouses"), 0
         )

@@ -7,6 +7,7 @@ from django.db import connection
 from django.test import TestCase
 from django.urls import reverse
 
+from inventories import evaluator
 from inventories.evaluations import ScenarioResult
 from inventories.models import (
     InventoryAlgorithm,
@@ -104,7 +105,8 @@ class SotasenGrassToProteinTestCase(TestCase):
             result = InventoryAlgorithms.sotasen_grass_to_protein(**kwargs)
         return result, adapter, mock_get_adapter
 
-    def test_aggregates_match_expected_totals(self):
+    @patch("inventories.evaluator.evaluate", wraps=evaluator.evaluate)
+    def test_aggregates_match_expected_totals(self, evaluate):
         features = [
             make_feature(1, 50.26),
             make_feature(2, 60.0, geometry=SECOND_POLYGON_GEOJSON),
@@ -117,6 +119,11 @@ class SotasenGrassToProteinTestCase(TestCase):
             protein_recovery_fraction={"value": 0.12, "standard_deviation": None},
         )
 
+        specs = [call.args[0] for call in evaluate.call_args_list]
+        self.assertEqual(
+            [spec.base_kind for spec in specs], [evaluator.BaseKind.COLUMN_SUM] * 3
+        )
+        self.assertEqual([len(spec.factors) for spec in specs], [1, 2, 3])
         self.assertAlmostEqual(
             aggregated_value(result, "Grassland area"), 110.26, places=6
         )
