@@ -175,6 +175,15 @@ class UnitAutocompleteParameterTestCase(ViewWithPermissionsTestCase):
             self.get_units("energy_demand")[:3], [specific.pk, absolute.pk, ampere.pk]
         )
 
+    def test_yield_promotes_weight_percent_by_symbol(self):
+        ampere = Unit.objects.create(
+            name="Ampere", symbol="A", publication_status="published"
+        )
+        weight_percent = Unit.objects.create(
+            name="wt%", symbol="percent", publication_status="published"
+        )
+        self.assertEqual(self.get_units("yield")[:2], [weight_percent.pk, ampere.pk])
+
     def test_search_narrows_results_and_keeps_parameter_priority(self):
         other = Unit.objects.create(
             name="A test unit", symbol="kg", publication_status="published"

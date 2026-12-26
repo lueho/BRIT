@@ -109,7 +109,7 @@ class UnitAutocompleteView(UserCreatedObjectAutocompleteView):
         elif symbols := self.operating_parameter_symbols.get(value):
             relevant = self.match_unit_symbols(symbols)
             for name in self.operating_parameter_names.get(value, ()):
-                relevant |= Q(name__iexact=name)
+                relevant |= Q(name__iexact=name) | Q(symbol__iexact=name)
         else:
             return queryset
 
