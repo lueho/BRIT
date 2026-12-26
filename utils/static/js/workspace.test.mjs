@@ -431,6 +431,7 @@ test("unit suggestions refresh on focus without clearing the selected unit", asy
     const parameter = element({ value: "temperature" });
     fixture.document.getElementById = (id) => id === "id_parameter" ? parameter : null;
     const config = fixture.workspace.autocompleteSettings(select);
+    assert.equal(config.hideSelected, true);
     const instance = {
         loadedSearches: {},
         clearOptions() { clears += 1; },

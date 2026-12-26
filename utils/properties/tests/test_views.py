@@ -150,12 +150,37 @@ class UnitAutocompleteParameterTestCase(ViewWithPermissionsTestCase):
             with self.subTest(parameter=parameter):
                 self.assertEqual(self.get_units(parameter), default_order)
 
+    def test_residence_time_does_not_promote_ampere(self):
+        ampere = Unit.objects.create(
+            name="Ampere", symbol="A", publication_status="published"
+        )
+        hour = Unit.objects.create(
+            name="Hour", symbol="h", publication_status="published"
+        )
+        self.assertEqual(self.get_units("residence_time")[:2], [hour.pk, ampere.pk])
+
+    def test_specific_energy_ranks_before_absolute_energy_and_other_units(self):
+        ampere = Unit.objects.create(
+            name="Ampere", symbol="A", publication_status="published"
+        )
+        absolute = Unit.objects.create(
+            name="Gigajoule", symbol="GJ", publication_status="published"
+        )
+        specific = Unit.objects.create(
+            name="Kilowatt-hour per kilogram",
+            symbol="kWh/kg",
+            publication_status="published",
+        )
+        self.assertEqual(
+            self.get_units("energy_demand")[:3], [specific.pk, absolute.pk, ampere.pk]
+        )
+
     def test_search_narrows_results_and_keeps_parameter_priority(self):
         other = Unit.objects.create(
             name="A test unit", symbol="kg", publication_status="published"
         )
         preferred = Unit.objects.create(
-            name="B test unit", symbol="degc", publication_status="published"
+            name="B test unit", symbol="degC", publication_status="published"
         )
         preferred_by_name = Unit.objects.create(
             name="°C", symbol="test unit", publication_status="published"

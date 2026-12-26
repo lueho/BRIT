@@ -246,6 +246,7 @@
                 valueField,
                 labelField,
                 searchField: filterSource ? [] : [labelField],
+                ...(filterSource ? { hideSelected: true } : {}),
                 create: false,
                 loadThrottle: 300,
                 preload: false,

@@ -60,31 +60,10 @@ class UnitAutocompleteView(UserCreatedObjectAutocompleteView):
     search_lookups = ["name__icontains", "symbol__icontains"]
     value_fields = ["name", "symbol"]
     filter_lookups = ("property__id", "parameter__operating_parameter")
-    operating_parameter_units = {
-        "temperature": (
-            "°C",
-            "degC",
-            "celsius",
-            "K",
-            "kelvin",
-            "°F",
-            "degF",
-            "fahrenheit",
-        ),
-        "pressure": ("bar", "mbar", "Pa", "kPa", "MPa", "atm", "psi", "pascal"),
-        "residence_time": (
-            "s",
-            "min",
-            "h",
-            "d",
-            "yr",
-            "a",
-            "second",
-            "minute",
-            "hour",
-            "day",
-            "year",
-        ),
+    operating_parameter_symbols = {
+        "temperature": ("°C", "degC", "K", "°F", "degF"),
+        "pressure": ("bar", "mbar", "Pa", "kPa", "MPa", "atm", "psi"),
+        "residence_time": ("s", "min", "h", "d", "yr", "a"),
         "throughput": (
             "kg/h",
             "t/a",
@@ -96,20 +75,9 @@ class UnitAutocompleteView(UserCreatedObjectAutocompleteView):
             "m3/h",
             "m³/h",
         ),
-        "energy_demand": (
-            "kWh",
-            "MJ",
-            "GJ",
-            "kWh/kg",
-            "kWh/t",
-            "MJ/kg",
-            "GJ/t",
-            "MWh",
-            "kJ/kg",
-        ),
+        "energy_demand": ("kWh/kg", "kWh/t", "MJ/kg", "GJ/t", "kJ/kg"),
         "yield": (
             "%",
-            "percent",
             "kg/kg",
             "g/kg",
             "t/t",
@@ -120,6 +88,17 @@ class UnitAutocompleteView(UserCreatedObjectAutocompleteView):
             "L/t",
         ),
     }
+    operating_parameter_names = {
+        "temperature": ("celsius", "kelvin", "fahrenheit"),
+        "pressure": ("pascal",),
+        "residence_time": ("second", "minute", "hour", "day", "year"),
+        "yield": ("percent",),
+    }
+    absolute_energy_symbols = ("kWh", "MJ", "GJ", "MWh")
+
+    @staticmethod
+    def match_unit_symbols(symbols):
+        return Q(symbol__in=symbols) | Q(name__in=symbols)
 
     def filter_by_lookup(self, queryset, lookup, value):
         if lookup != "parameter__operating_parameter":
@@ -127,14 +106,20 @@ class UnitAutocompleteView(UserCreatedObjectAutocompleteView):
 
         if value == "ph":
             relevant = Q(dimensionless=True)
-        elif tokens := self.operating_parameter_units.get(value):
-            relevant = Q()
-            for token in tokens:
-                relevant |= Q(symbol__iexact=token) | Q(name__iexact=token)
+        elif symbols := self.operating_parameter_symbols.get(value):
+            relevant = self.match_unit_symbols(symbols)
+            for name in self.operating_parameter_names.get(value, ()):
+                relevant |= Q(name__iexact=name)
         else:
             return queryset
+
+        priorities = [When(relevant, then=0)]
+        if value == "energy_demand":
+            priorities.append(
+                When(self.match_unit_symbols(self.absolute_energy_symbols), then=1)
+            )
         return queryset.alias(
-            parameter_priority=Case(When(relevant, then=0), default=1)
+            parameter_priority=Case(*priorities, default=len(priorities))
         )
 
     def order_queryset(self, queryset):
