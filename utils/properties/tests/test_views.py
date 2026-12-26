@@ -227,24 +227,48 @@ class PropertyUnitOptionsViewTestCase(ViewWithPermissionsTestCase):
     @classmethod
     def setUpTestData(cls):
         super().setUpTestData()
-        allowed_unit_1 = Unit.objects.create(name="Allowed Unit 1")
-        allowed_unit_2 = Unit.objects.create(name="Allowed Unit 2")
-        Unit.objects.create(name="Not Allowed Unit")
-        cls.prop = Property.objects.create(name="Test Property")
-        cls.prop.allowed_units.set([allowed_unit_1, allowed_unit_2])
-
-    def test_get_http_200_ok_for_anonymous(self):
-        response = self.client.get(
-            reverse("property-unit-options", kwargs={"pk": self.prop.pk})
+        cls.published_unit = Unit.objects.create(
+            owner=cls.owner, name="Published Unit", publication_status="published"
         )
-        self.assertEqual(response.status_code, 200)
+        cls.private_unit = Unit.objects.create(
+            owner=cls.owner, name="Private Unit", publication_status="private"
+        )
+        cls.not_allowed_unit = Unit.objects.create(
+            owner=cls.owner, name="Not Allowed Unit", publication_status="published"
+        )
+        cls.prop = Property.objects.create(
+            owner=cls.owner, name="Published Property", publication_status="published"
+        )
+        cls.prop.allowed_units.set([cls.published_unit, cls.private_unit])
+        cls.private_prop = Property.objects.create(
+            owner=cls.owner, name="Private Property", publication_status="private"
+        )
+        cls.private_prop.allowed_units.set([cls.published_unit, cls.private_unit])
 
-    def test_get_http_200_ok_for_outsiders(self):
+    def get_options(self, prop):
+        return self.client.get(reverse("property-unit-options", kwargs={"pk": prop.pk}))
+
+    def test_get_http_200_ok_for_anonymous_on_published_property(self):
+        self.assertEqual(self.get_options(self.prop).status_code, 200)
+
+    def test_get_http_200_ok_for_outsiders_on_published_property(self):
         self.client.force_login(self.outsider)
-        response = self.client.get(
-            reverse("property-unit-options", kwargs={"pk": self.prop.pk})
-        )
+        self.assertEqual(self.get_options(self.prop).status_code, 200)
+
+    def test_get_http_404_for_anonymous_on_private_property(self):
+        self.assertEqual(self.get_options(self.private_prop).status_code, 404)
+
+    def test_get_http_404_for_outsiders_on_private_property(self):
+        self.client.force_login(self.outsider)
+        self.assertEqual(self.get_options(self.private_prop).status_code, 404)
+
+    def test_get_http_200_ok_for_owner_on_private_property(self):
+        self.client.force_login(self.owner)
+        response = self.get_options(self.private_prop)
         self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            f'<option value="{self.private_unit.id}"', response.json()["options"]
+        )
 
     def test_get_http_404_for_nonexistent_property(self):
         response = self.client.get(
@@ -252,16 +276,24 @@ class PropertyUnitOptionsViewTestCase(ViewWithPermissionsTestCase):
         )
         self.assertEqual(response.status_code, 404)
 
+    def test_private_unit_omitted_for_anonymous(self):
+        options = self.get_options(self.prop).json()["options"]
+        self.assertIn(f'<option value="{self.published_unit.id}"', options)
+        self.assertNotIn(f'<option value="{self.private_unit.id}"', options)
+
+    def test_private_unit_omitted_for_outsiders(self):
+        self.client.force_login(self.outsider)
+        options = self.get_options(self.prop).json()["options"]
+        self.assertIn(f'<option value="{self.published_unit.id}"', options)
+        self.assertNotIn(f'<option value="{self.private_unit.id}"', options)
+
+    def test_owner_sees_own_private_unit(self):
+        self.client.force_login(self.owner)
+        options = self.get_options(self.prop).json()["options"]
+        self.assertIn(f'<option value="{self.published_unit.id}"', options)
+        self.assertIn(f'<option value="{self.private_unit.id}"', options)
+
     def test_response_options_contains_only_allowed_options(self):
-        self.client.force_login(self.member)
-        response = self.client.get(
-            reverse("property-unit-options", kwargs={"pk": self.prop.pk})
-        )
-        self.assertEqual(response.status_code, 200)
-        options = response.json()["options"]
-        for unit in Unit.objects.all():
-            option = f'<option value="{unit.id}"'
-            if unit in self.prop.allowed_units.all():
-                self.assertIn(option, options)
-            else:
-                self.assertNotIn(option, options)
+        self.client.force_login(self.owner)
+        options = self.get_options(self.prop).json()["options"]
+        self.assertNotIn(f'<option value="{self.not_allowed_unit.id}"', options)
