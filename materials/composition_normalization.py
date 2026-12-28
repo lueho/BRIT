@@ -12,6 +12,26 @@ WARNING_REMAINING_FRACTION_ASSIGNED_TO_OTHER = "remaining_fraction_assigned_to_o
 WARNING_SHARES_SCALED_TO_100 = "shares_scaled_to_100"
 WARNING_LEGACY_OTHER_IGNORED = "legacy_other_measurements_ignored"
 
+_MEASUREMENT_RELATIONS = (
+    "group",
+    "component",
+    "component__comparable_component",
+    "basis_component",
+    "analytical_method",
+    "unit",
+)
+# Never read from these related rows, but costly to serialize on every row.
+_UNUSED_RELATED_FIELDS = (
+    "created_at",
+    "created_by",
+    "lastmodified_at",
+    "lastmodified_by",
+    "submitted_at",
+    "approved_at",
+    "approved_by",
+    "description",
+)
+
 
 def _significant_decimal_text(value, digits=2):
     value = Decimal(value)
@@ -59,16 +79,16 @@ def get_sorted_component_measurements(
         composition_settings_by_group = get_sample_composition_settings_by_group(sample)
     if component_measurements is None:
         component_measurements = (
-            sample.component_measurements.select_related(
-                "group",
-                "component",
-                "component__comparable_component",
-                "basis_component",
-                "analytical_method",
-                "unit",
+            sample.component_measurements.select_related(*_MEASUREMENT_RELATIONS)
+            .defer(
+                *(
+                    f"{relation}__{field}"
+                    for relation in _MEASUREMENT_RELATIONS
+                    for field in _UNUSED_RELATED_FIELDS
+                )
             )
             .prefetch_related("sources")
-            .order_by("group__name", "component__name", "id")
+            .order_by()
         )
     return sorted(
         component_measurements,
