@@ -1,7 +1,9 @@
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 
 from utils.properties.models import Unit
 
@@ -714,6 +716,42 @@ class SampleCompositionNormalizationTestCase(TestCase):
                 self.assertEqual(
                     composition["warning_codes"], ["invalid_measurement_value"]
                 )
+
+    def test_measurement_query_omits_unused_related_columns_and_sql_ordering(self):
+        sample, group = self._sample_with_group("Narrow Columns")
+        self._measure(sample, group, "Zinc", "40")
+        self._measure(sample, group, "Iron", "60")
+
+        with CaptureQueriesContext(connection) as queries:
+            measurements = get_sorted_component_measurements(sample)
+
+        sql = next(
+            query["sql"]
+            for query in queries
+            if 'FROM "materials_componentmeasurement"' in query["sql"]
+        )
+        self.assertNotIn("ORDER BY", sql)
+        for table in (
+            "materials_materialcomponentgroup",
+            "materials_basematerial",
+            "properties_unit",
+        ):
+            for column in ("description", "created_at", "lastmodified_by_id"):
+                self.assertNotIn(f'"{table}"."{column}"', sql)
+        self.assertEqual(
+            [measurement.component.name for measurement in measurements],
+            ["Iron", "Zinc"],
+        )
+        with self.assertNumQueries(0):
+            for measurement in measurements:
+                self.assertEqual(measurement.group.name, group.name)
+                self.assertEqual(str(measurement.unit), self.percent_unit.name)
+                self.assertEqual(
+                    measurement.canonical_component.pk, measurement.component.pk
+                )
+                self.assertIsNone(measurement.basis_component)
+                self.assertIsNone(measurement.analytical_method)
+                list(measurement.sources.all())
 
     def test_non_weight_fraction_unit_is_blocked(self):
         sample, group = self._sample_with_group("Becquerel")

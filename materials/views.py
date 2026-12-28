@@ -1849,25 +1849,12 @@ class SampleDetailView(UserCreatedObjectDetailView):
             .prefetch_related("sources")
             .order_by("property__name", "id")
         )
-        component_measurements = (
-            self.object.component_measurements.select_related(
-                "group",
-                "component",
-                "component__comparable_component",
-                "basis_component",
-                "analytical_method",
-                "unit",
-            )
-            .prefetch_related("sources")
-            .order_by("group__name", "component__name", "id")
-        )
         composition_settings_by_group = get_sample_composition_settings_by_group(
             self.object
         )
         component_measurements = get_sorted_component_measurements(
             self.object,
             composition_settings_by_group=composition_settings_by_group,
-            component_measurements=component_measurements,
         )
         compositions = get_sample_normalized_compositions(
             self.object,
