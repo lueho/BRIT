@@ -1670,6 +1670,44 @@ class ScenarioCustomParameterValueTests(TestCase):
                 rf"'name': '{re.escape(escapejs(obj.name))}'",
             )
 
+    def test_edit_requires_a_replacement_when_the_saved_method_is_unavailable(self):
+        self.scenario.add_inventory_algorithm(
+            self.feedstock, self.algorithm, {self.parameter: [self.preset]}
+        )
+        InventoryAlgorithm.objects.filter(pk=self.algorithm.pk).update(
+            source_module="disabled.inventory.algorithms"
+        )
+        self.client.force_login(self.owner)
+        response = self.client.get(self._update_url())
+        self.assertEqual(response.status_code, 200)
+        form = response.context["form"]
+        self.assertIsNone(form["inventory_algorithm"].value())
+        self.assertIsNone(form.fields["inventory_algorithm"].widget.initial_instance)
+        self.assertIsNone(form["geodataset"].value())
+        self.assertEqual(response.context["parameters"], [])
+        self.assertContains(response, "The saved inventory method is unavailable")
+        self.assertEqual(
+            self.scenario.configuration().get().inventory_value, self.preset
+        )
+
+        replacement = InventoryAlgorithm.objects.create(
+            name="Replacement", geodataset=self.geodataset, **PARK_METHOD
+        )
+        replacement.feedstocks.add(self.feedstock)
+        form = self.client.get(self._update_url()).context["form"]
+        self.assertEqual(form["geodataset"].value(), self.geodataset.pk)
+        self.assertIsNone(form["inventory_algorithm"].value())
+        response = self.client.post(
+            self._update_url(),
+            {"feedstock": self.feedstock.pk, "inventory_algorithm": replacement.pk},
+        )
+        self.assertRedirects(
+            response, reverse("scenario-detail", args=[self.scenario.pk])
+        )
+        self.assertEqual(
+            self.scenario.configuration().get().inventory_algorithm, replacement
+        )
+
     def _other_users_custom_value(self):
         stranger = User.objects.create_user(
             username="stranger",

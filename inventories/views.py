@@ -965,9 +965,8 @@ class ScenarioAlgorithmConfigurationUpdateView(
         return config
 
     def get_context_data(self, **kwargs):
-        context = self.get_initial()
-        context["form"] = self.get_form()
-        return super().get_context_data(**context)
+        form = self.get_form()
+        return super().get_context_data(form=form, **form.initial)
 
     def get(self, request, *args, **kwargs):
         self.object = self.get_object()
