@@ -342,6 +342,15 @@
                 ${renderPresetPicker(baseKind)}
                 <div id="kwargRows"></div>
                 <button type="button" id="addKwarg" class="btn btn-outline-primary mb-3">Add factor</button>
+                <div class="form-group mb-2">
+                    <label for="id_mass_basis">Mass basis of the result</label>
+                    <select id="id_mass_basis" class="select form-control" name="mass_basis" aria-describedby="mass-basis-help">
+                        {% for key, label in mass_bases %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+                    </select>
+                    <small id="mass-basis-help" class="form-text text-muted">
+                        Choose fresh or dry matter only if known. This does not convert the amount.
+                    </small>
+                </div>
                 ${renderTemporalAndComposition()}
             `;
             document.getElementById("addKwarg").addEventListener("click", () => addKwargRow());

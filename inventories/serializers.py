@@ -1,12 +1,29 @@
 from django.db.models import Q
 from rest_framework import serializers
+from rest_framework_gis.serializers import GeoFeatureModelSerializer
 
 from .models import (
     InventoryAlgorithm,
     InventoryAlgorithmParameter,
     InventoryAlgorithmParameterValue,
+    ResultFeature,
     ScenarioInventoryConfiguration,
 )
+
+
+class ResultFeatureSerializer(GeoFeatureModelSerializer):
+    class Meta:
+        model = ResultFeature
+        geo_field = "geom"
+        fields = ("id", "geom")
+
+    def get_properties(self, instance, fields):
+        properties = instance.properties.copy()
+        if instance.amount is not None:
+            properties["production"] = instance.amount
+        if instance.standard_deviation is not None:
+            properties["production_standard_deviation"] = instance.standard_deviation
+        return properties
 
 
 class InventoryAlgorithmParameterValueSerializer(serializers.ModelSerializer):

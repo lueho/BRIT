@@ -1,222 +1,202 @@
-import logging
+from collections import defaultdict
 
-from distributions.models import TemporalDistribution, Timestep
+from django.db.models import Prefetch
+
+from distributions.models import TemporalDistribution
 from distributions.plots import BarChart, DataSet
-from layer_manager.models import LayerAggregatedDistribution
-from materials.models import MaterialComponentGroup
 from utils.exceptions import UnitMismatchError
 
-logger = logging.getLogger(__name__)
+from .results import FLOW_UNIT, ResultValue
+
+
+def _chart_labels(names):
+    """Chart datasets use display labels as keys, but names are not unique."""
+    if len(set(names.values())) == len(names):
+        return names
+    return {pk: f"{name} (#{pk})" for pk, name in names.items()}
 
 
 class ScenarioResult:
-    scenario = None
-    layers = None
-    feedstocks = None
-    timesteps = None
+    """Summaries and charts of the published source flows, not their process outputs."""
 
     def __init__(self, scenario):
         self.scenario = scenario
-        self.layers = scenario.layer_set.all()
-        self.feedstocks = scenario.feedstocks()
-        self.timesteps = self.homogenize_timesteps()
-
-    def homogenize_timesteps(self):
-        if not self.layers.exists():
-            return []
-        timestep_ids = set()
-        for layer in self.layers:
-            agg_dist = layer.layeraggregateddistribution_set.first()
-            if agg_dist is None:
-                logger.warning(
-                    "Layer %s (pk=%s) has no aggregated distribution.",
-                    layer.name,
-                    layer.pk,
-                )
-                continue
-            if agg_dist.distribution is None:
-                logger.warning(
-                    "Layer %s (pk=%s) has an aggregated distribution with no distribution.",
-                    layer.name,
-                    layer.pk,
-                )
-                continue
-            timestep_ids.update(
-                agg_dist.distribution.timestep_set.values_list("id", flat=True)
+        self.layers = (
+            scenario.layer_set.select_related(
+                "feedstock", "algorithm__geodataset", "stream__geodataset"
             )
-        return list(Timestep.objects.filter(id__in=timestep_ids))
-
-    def material_component_groups(self):
-        group_settings = []
-        material_settings = self.scenario.feedstocks()
-        for material_setting in material_settings:
-            for (
-                group_setting
-            ) in material_setting.materialcomponentgroupsettings_set.all():
-                if not group_setting.group == MaterialComponentGroup.objects.default():
-                    group_settings.append(group_setting)
-        return list(set(group_settings))
+            .prefetch_related(
+                Prefetch(
+                    "result_values",
+                    queryset=ResultValue.objects.select_related("timestep"),
+                )
+            )
+            .order_by("pk")
+        )
+        self.totals = []
+        self.components = defaultdict(list)
+        self.seasonal = []
+        for layer in self.layers:
+            for value in layer.result_values.all():
+                if value.process_step:
+                    continue
+                if value.kind == ResultValue.Kind.TOTAL:
+                    self.totals.append(value)
+                elif value.kind == ResultValue.Kind.COMPONENT:
+                    self.components[layer, value.unit].append(value)
+                elif value.kind == ResultValue.Kind.SEASONAL and value.timestep_id:
+                    self.seasonal.append(value)
+        self.timesteps = sorted(
+            {value.timestep for value in self.seasonal},
+            key=lambda step: (step.order, step.pk),
+        )
 
     def distributions(self):
         return TemporalDistribution.objects.filter(
-            id__in=[
-                ad["distribution"]
-                for ad in LayerAggregatedDistribution.objects.filter(
-                    layer__in=self.layers
-                )
-                .values("distribution")
-                .distinct()
-            ]
+            pk__in={step.distribution_id for step in self.timesteps}
         )
 
     def production_units(self):
-        """Units of the layer totals; more than one cannot be added up."""
-        return sorted(
-            {
-                value.unit or ""
-                for layer in self.layers
-                for value in layer.layeraggregatedvalue_set.filter(
-                    name="Total production"
-                )
-            }
-        )
+        return sorted({value.unit for value in self.totals})
+
+    def mass_bases(self):
+        return sorted({value.layer.mass_basis for value in self.totals})
 
     def total_production(self):
-        production_value = 0
-        unit = None
-        for layer in self.layers:
-            agg_value = layer.layeraggregatedvalue_set.get(name="Total production")
-            if unit is None:
-                unit = agg_value.unit
-            if agg_value.unit != unit:
-                raise UnitMismatchError
-            production_value += agg_value.value
-        total_production = DataSet(
-            label="Total production", data={"Total": production_value}, unit=unit
+        production = self.total_production_per_feedstock()
+        return DataSet(
+            label="Total production",
+            data={"Total": sum(production.values())},
+            unit=production.unit,
         )
-        return total_production
+
+    def _amounts_by_material(self):
+        if len(self.production_units()) > 1 or len(self.mass_bases()) > 1:
+            raise UnitMismatchError
+        amounts = defaultdict(float)
+        for value in self.totals:
+            amounts[value.layer.feedstock] += value.amount
+        return amounts
 
     def total_production_per_feedstock(self):
-        data = {}
-        units = {}
-        unit = None
-        for layer in self.layers:
-            agg_value = layer.layeraggregatedvalue_set.get(name="Total production")
-            unit = agg_value.unit
-            feedstock = layer.feedstock.name
-            # Several inventories can yield the same material.
-            if units.setdefault(feedstock, unit) != unit:
-                raise UnitMismatchError
-            data[feedstock] = data.get(feedstock, 0) + agg_value.value
-        production = DataSet(
-            label="Total production per feedstock", data=data, unit=unit
+        amounts = self._amounts_by_material()
+        labels = _chart_labels({m.pk: m.name for m in amounts})
+        return DataSet(
+            label="Total production per feedstock",
+            data={labels[m.pk]: amount for m, amount in amounts.items()},
+            unit=self.totals[0].unit if self.totals else None,
         )
-        return production
 
     def get_charts(self):
         charts = {}
-
-        # Total annual production per feedstock
-        if len(self.production_units()) <= 1:
+        if self.totals and len(self.production_units()) == len(self.mass_bases()) == 1:
             production = self.total_production_per_feedstock()
             chart = BarChart(
                 id="productionPerFeedstockBarChart",
-                title="Total annual production per feedstock",
+                title="Total annual production per feedstock"
+                if production.unit == FLOW_UNIT
+                else "Total production per feedstock",
                 unit=production.unit,
             )
             chart.add_dataset(production)
-            charts.update({"productionPerFeedstockBarChart": chart.as_old_dict()})
+            charts[chart.id] = chart.as_old_dict()
 
-        # Composition of total production by component group
-        try:
-            group_settings = self.material_component_groups()
-            for group_setting in group_settings:
-                xlabels, data = self.material_values_for_plot(group_setting)
-                chart_id = group_setting.group.name.replace(" ", "") + "BarChart"
-                charts.update(
-                    {
-                        chart_id: BarChart(
-                            id=chart_id,
-                            title="Production per component: "
-                            + group_setting.group.name,
-                            data=data,
-                        ).as_old_dict()
-                    }
-                )
-        except Exception:  # noqa: S110
-            pass
+        for index, ((layer, unit), values) in enumerate(self.components.items()):
+            label = f"{layer.feedstock.name}: {layer.method_label}"
+            labels = _chart_labels({v.pk: v.name for v in values})
+            amounts = {labels[v.pk]: v.amount for v in values}
+            chart = BarChart(
+                id=f"componentBarChart{index}",
+                title=f"Production per component: {label} ({layer.get_mass_basis_display()})",
+                unit=unit,
+            )
+            chart.add_dataset(DataSet(label=label, data=amounts, unit=unit))
+            charts[chart.id] = chart.as_old_dict()
 
-        # Seasonal production by component
-        chart = BarChart(
-            id="seasonalFeedstockBarChart",
-            title="Seasonal distribution of feedstocks",
-            unit="Mg/a",
-            show_legend=True,
-        )
-        for ds in self.seasonal_production_per_component():
-            chart.add_dataset(ds)
-        if chart.data:
-            charts.update({"seasonalFeedstockBarChart": chart.as_old_dict()})
-
+        dimensions = {(v.unit, v.layer.mass_basis) for v in self.seasonal}
+        if len(dimensions) == 1:
+            chart = BarChart(
+                id="seasonalFeedstockBarChart",
+                title="Seasonal distribution of feedstocks",
+                unit=self.seasonal[0].unit,
+                show_legend=True,
+            )
+            for dataset in self.seasonal_production_per_component():
+                chart.add_dataset(dataset)
+            charts[chart.id] = chart.as_old_dict()
         return charts
 
     def seasonal_production_per_component(self):
-        raw_datasets = []
-        ordered_labels = []
-        seen_labels = set()
-        for layer in self.layers:
-            agg_dist = layer.layeraggregateddistribution_set.filter(
-                name__in=("Seasonal production per component", "Seasonal production")
-            ).first()
-            if agg_dist is None:
-                continue
-            for d in agg_dist.serialized:
-                if d["label"] != layer.feedstock.name:
-                    d["label"] = f"{layer.feedstock.name}: {d['label']}"
-                for ts_label in d["data"]:
-                    if ts_label not in seen_labels:
-                        seen_labels.add(ts_label)
-                        ordered_labels.append(ts_label)
-                raw_datasets.append(d)
-        datasets = []
-        for d in raw_datasets:
-            aligned_data = {
-                label: d["data"].get(label, 0.0) for label in ordered_labels
-            }
-            datasets.append(
-                DataSet(label=d["label"], data=aligned_data, unit=d["unit"])
-            )
-        return datasets
+        series = {}
+        labels = _chart_labels({step.pk: step.name for step in self.timesteps})
+        for value in self.seasonal:
+            layer = value.layer
+            key = (layer.pk, value.source_component_id, value.name)
+            if key not in series:
+                label = layer.feedstock.name
+                if value.component_name and value.component_name != label:
+                    label += f": {value.component_name}"
+                series[key] = DataSet(
+                    label=label,
+                    data=dict.fromkeys(labels.values(), 0.0),
+                    unit=value.unit,
+                )
+            series[key][labels[value.timestep_id]] += value.amount
+        legend = _chart_labels({i: ds.label for i, ds in enumerate(series.values(), 1)})
+        for i, dataset in enumerate(series.values(), 1):
+            dataset.label = legend[i]
+        return list(series.values())
 
     def layer_summaries(self):
-        layer_summaries = {}
-        for layer in self.layers:
-            layer_summaries[layer] = {
+        return {
+            layer: {
                 "feedstock": layer.feedstock,
                 "algorithm": layer.algorithm,
                 "stream": layer.stream,
-                "aggregated_values": list(layer.layeraggregatedvalue_set.all()),
+                "aggregated_values": layer.aggregates,
                 "map_link": layer.feature_table_url,
             }
-        return layer_summaries
+            for layer in self.layers
+        }
 
     def summary_dict(self):
-        summary = {
+        totals = self._amounts_by_material()
+        by_step = defaultdict(list)
+        for value in self.seasonal:
+            by_step[value.timestep_id].append(
+                {
+                    "name": value.layer.feedstock.name,
+                    "material_id": value.layer.feedstock_id,
+                    "layer": value.layer_id,
+                    "component": value.component_name or None,
+                    "component_id": value.source_component_id,
+                    "amount": value.amount,
+                    "standard_deviation": value.standard_deviation,
+                    "unit": value.unit,
+                    "mass_basis": value.layer.mass_basis,
+                }
+            )
+        return {
             "scenario": {
                 "name": self.scenario.name,
                 "description": self.scenario.description,
             },
+            "totals": [
+                {
+                    "name": material.name,
+                    "material_id": material.pk,
+                    "amount": amount,
+                    "unit": self.totals[0].unit,
+                    "mass_basis": self.totals[0].layer.mass_basis,
+                }
+                for material, amount in totals.items()
+            ],
             "timesteps": [
                 {
-                    "name": timestep.name,
-                    "composition": {
-                        "materials": [
-                            {"name": feedstock, "amount": amount, "unit": "Mg/a"}
-                            for feedstock, amount in self.total_production_per_feedstock().items()
-                        ]
-                    },
+                    "name": step.name,
+                    "id": step.pk,
+                    "composition": {"materials": by_step[step.pk]},
                 }
-                for timestep in self.timesteps
+                for step in self.timesteps
             ],
         }
-        return summary

@@ -16,6 +16,9 @@ from inventories import tasks
 from inventories.exceptions import BlockedRunningScenario
 from inventories.models import (
     InventoryAlgorithm,
+    Layer,
+    ResultFeature,
+    ResultValue,
     RunningTask,
     Scenario,
     ScenarioInventoryConfiguration,
@@ -23,7 +26,6 @@ from inventories.models import (
     is_current_inventory_run,
     locked_scenario_evaluation,
 )
-from layer_manager.models import Layer
 from maps.models import Catchment, GeoDataset, Region
 from materials.models import Material, SampleSeries
 from utils.object_management.models import ReviewAction
@@ -101,8 +103,13 @@ class LifecycleFixtures:
             "layers": list(
                 Layer.all_objects.filter(scenario=self.scenario).order_by("pk").values()
             ),
-            "layer_fields": list(
-                Layer.layer_fields.through.objects.filter(layer__scenario=self.scenario)
+            "features": list(
+                ResultFeature.objects.filter(layer__scenario=self.scenario)
+                .order_by("pk")
+                .values()
+            ),
+            "values": list(
+                ResultValue.objects.filter(layer__scenario=self.scenario)
                 .order_by("pk")
                 .values()
             ),
@@ -881,19 +888,25 @@ class StagingFencingTestCase(LifecycleFixtures, TestCase):
         staged.refresh_from_db()
         self.assertTrue(staged.staged)
 
-    def test_is_defined_by_run_id(self):
+    def test_staging_retries_are_scoped_to_the_run_id(self):
         layer = self._staged_layer(RUN_ID)
         kwargs = {
-            "table_name": "lc_tbl",
-            "geom_type": "Polygon",
+            "staged": True,
+            "name": layer.name,
             "scenario": self.scenario,
             "algorithm": self.algorithm,
-            "fields": {},
+            "feedstock": self.material,
+            "results": {"features": [], "geom_type": "Polygon"},
         }
-        self.assertTrue(layer.is_defined_by(run_id=RUN_ID, **kwargs))
-        self.assertTrue(layer.is_defined_by(run_id=str(RUN_ID), **kwargs))
-        self.assertFalse(layer.is_defined_by(run_id=OTHER_RUN_ID, **kwargs))
-        self.assertFalse(layer.is_defined_by(run_id=None, **kwargs))
+        for run_id in (RUN_ID, str(RUN_ID)):
+            self.assertEqual(
+                Layer.objects.create_or_replace(run_id=run_id, **kwargs), layer
+            )
+        for run_id in (OTHER_RUN_ID, None):
+            self.assertNotEqual(
+                Layer.objects.create_or_replace(run_id=run_id, **kwargs), layer
+            )
+        self.assertEqual(Layer.all_objects.filter(scenario=self.scenario).count(), 3)
 
 
 class FailurePairingTestCase(LifecycleFixtures, TestCase):
@@ -1144,7 +1157,7 @@ class AuditRollbackTestCase(LifecycleFixtures, TestCase):
 
     def test_remove_audit_failure_rolls_back_config_and_state(self):
         st, rt = self._make_failed()
-        staged, features = Layer.objects.create_or_replace(
+        staged = Layer.objects.create_or_replace(
             staged=True,
             run_id=RUN_ID,
             scenario=self.scenario,
@@ -1176,7 +1189,7 @@ class AuditRollbackTestCase(LifecycleFixtures, TestCase):
             },
         )
         before = self._snapshot()
-        before_features = list(features.objects.order_by("pk").values())
+        before_features = list(staged.features.order_by("pk").values())
 
         def audit_failure(**kwargs):
             self.assertFalse(
@@ -1204,9 +1217,7 @@ class AuditRollbackTestCase(LifecycleFixtures, TestCase):
                 client.post(url)
         self.assertIn("Internal Server Error", "\n".join(logs.output))
         self.assertEqual(self._snapshot(), before)
-        self.assertEqual(
-            list(features.objects.order_by("pk").values()), before_features
-        )
+        self.assertEqual(list(staged.features.order_by("pk").values()), before_features)
 
 
 class CascadeDeleteTestCase(LifecycleFixtures, TestCase):

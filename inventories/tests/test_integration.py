@@ -1,9 +1,7 @@
 from uuid import uuid4
 
-from django.apps import apps
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import MultiPolygon, Point, Polygon
-from django.db import connection
 from django.test import TestCase, override_settings
 
 from distributions.models import TemporalDistribution, Timestep
@@ -13,11 +11,11 @@ from inventories.models import (
     InventoryAlgorithmParameter,
     InventoryAlgorithmParameterValue,
     InventoryAmountShare,
+    Layer,
     Scenario,
     ScenarioStatus,
 )
 from inventories.tasks import finalize_inventory, run_inventory_algorithm
-from layer_manager.models import Layer
 from maps.models import Catchment, GeoDataset, Region
 from materials.models import (
     ComponentMeasurement,
@@ -132,30 +130,6 @@ class InventoryExecutionIntegrationTests(TestCase):
             elif component.owner_id != cls.default_owner.id:
                 component.owner = cls.default_owner
                 component.save(update_fields=["owner"])
-
-    @classmethod
-    @classmethod
-    def tearDownClass(cls):
-        for model_name in list(apps.all_models["layer_manager"]):
-            if model_name.startswith("result_of_scenario_"):
-                del apps.all_models["layer_manager"][model_name]
-        super().tearDownClass()
-
-    def tearDown(self):
-        if connection.needs_rollback:
-            super().tearDown()
-            return
-
-        for layer in list(Layer.objects.all()):
-            if layer.table_name not in apps.all_models["layer_manager"]:
-                layer.get_feature_collection()
-            layer.delete()
-
-        for model_name in list(apps.all_models["layer_manager"]):
-            if model_name.startswith("result_of_scenario_"):
-                del apps.all_models["layer_manager"][model_name]
-
-        super().tearDown()
 
     def create_region_and_catchment(self, name, offset=0):
         region = Region.objects.create(
@@ -464,18 +438,17 @@ class InventoryExecutionIntegrationTests(TestCase):
         layer = self.configure_and_run_single_inventory(
             scenario, feedstock, algorithm, values
         )
-        feature_collection = layer.get_feature_collection()
         charts = ScenarioResult(scenario).get_charts()
 
-        self.assertEqual(feature_collection.objects.count(), 2)
-        self.assertTrue(
-            layer.layeraggregatedvalue_set.filter(
-                name="Total production", unit="Mg/a"
-            ).exists()
+        self.assertEqual(layer.features.count(), 2)
+        production = layer.result_values.get(kind="total")
+        self.assertEqual(production.unit, "Mg/a")
+        self.assertAlmostEqual(
+            sum(f.amount for f in layer.features.all()), production.amount
         )
         self.assertTrue(
-            layer.layeraggregateddistribution_set.filter(
-                name="Seasonal production per component"
+            layer.result_values.filter(
+                kind="seasonal", name="Seasonal production per component"
             ).exists()
         )
         self.assertIn("productionPerFeedstockBarChart", charts)
@@ -520,12 +493,12 @@ class InventoryExecutionIntegrationTests(TestCase):
         layer = self.configure_and_run_single_inventory(
             scenario, feedstock, algorithm, values
         )
-        seasonal_distribution = layer.layeraggregateddistribution_set.get(
-            name="Seasonal production per component"
+        seasonal_distribution = layer.result_values.filter(
+            kind="seasonal", name="Seasonal production per component"
         )
         charts = ScenarioResult(scenario).get_charts()
 
-        self.assertTrue(seasonal_distribution.serialized)
+        self.assertTrue(seasonal_distribution.filter(component__isnull=False).exists())
         self.assertIn("seasonalFeedstockBarChart", charts)
         self.assertTrue(charts["seasonalFeedstockBarChart"]["data"])
 
@@ -592,8 +565,8 @@ class InventoryExecutionIntegrationTests(TestCase):
         charts = ScenarioResult(scenario).get_charts()
 
         self.assertTrue(
-            layer.layeraggregateddistribution_set.filter(
-                name="Seasonal production per component"
+            layer.result_values.filter(
+                kind="seasonal", name="Seasonal production per component"
             ).exists()
         )
         self.assertIn("seasonalFeedstockBarChart", charts)
@@ -645,13 +618,12 @@ class InventoryExecutionIntegrationTests(TestCase):
         layer = self.configure_and_run_single_inventory(
             scenario, feedstock, algorithm, values
         )
-        feature_collection = layer.get_feature_collection()
         charts = ScenarioResult(scenario).get_charts()
 
-        self.assertEqual(feature_collection.objects.count(), 1)
-        self.assertTrue(
-            layer.layeraggregatedvalue_set.filter(name="Total area").exists()
-        )
+        production = layer.result_values.get(kind="total")
+        self.assertEqual(production.unit, "kg")
+        self.assertAlmostEqual(layer.features.get().amount, production.amount)
+        self.assertTrue(layer.result_values.filter(name="Total area").exists())
         self.assertIn("productionPerFeedstockBarChart", charts)
         # Park residues have no seasonal distribution, so no empty chart is shown.
         self.assertNotIn("seasonalFeedstockBarChart", charts)
@@ -769,19 +741,21 @@ class InventoryExecutionIntegrationTests(TestCase):
         layer = self.configure_and_run_single_inventory(
             scenario, feedstock, algorithm, values
         )
-        feature_collection = layer.get_feature_collection()
         charts = ScenarioResult(scenario).get_charts()
 
-        self.assertEqual(feature_collection.objects.count(), 1)
+        self.assertEqual(layer.features.count(), 1)
+        self.assertAlmostEqual(
+            layer.features.get().amount, layer.result_values.get(kind="total").amount
+        )
         self.assertTrue(
-            layer.layeraggregatedvalue_set.filter(
+            layer.result_values.filter(
                 name="Number of considered greenhouses",
-                value=1,
+                amount=1,
             ).exists()
         )
         self.assertTrue(
-            layer.layeraggregateddistribution_set.filter(
-                name="Seasonal production per component"
+            layer.result_values.filter(
+                kind="seasonal", name="Seasonal production per component"
             ).exists()
         )
         self.assertIn("productionPerFeedstockBarChart", charts)

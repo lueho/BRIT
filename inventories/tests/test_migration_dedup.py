@@ -21,11 +21,9 @@ from inventories.models import (
     InventoryAlgorithm,
     InventoryAlgorithmParameter,
     InventoryAlgorithmParameterValue,
+    Layer,
     Scenario,
     ScenarioInventoryConfiguration,
-)
-from layer_manager.models import (
-    Layer,
 )
 from maps.models import Region
 from materials.models import Material, SampleSeries
@@ -35,6 +33,14 @@ config_migration = importlib.import_module(
 )
 config_dedup = config_migration.deduplicate_collapsed_configurations
 config_restore = config_migration.restore_collapsed_configurations
+
+
+class _LegacyApps:
+    @staticmethod
+    def get_model(app_label, model):
+        if (app_label, model) == ("layer_manager", "Layer"):
+            return Layer
+        return apps.get_model(app_label, model)
 
 
 class _SchemaEditorShim:
@@ -92,7 +98,7 @@ class MigrationDedupTestCase(TestCase):
         )
 
     def _run_config_dedup(self):
-        config_dedup(apps, _SchemaEditorShim())
+        config_dedup(_LegacyApps, _SchemaEditorShim())
 
     def test_duplicate_parameter_rows_collapse_to_lowest_series(self):
         winner = self._config(self.series_a, 1.0)

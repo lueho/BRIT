@@ -14,6 +14,7 @@ from inventories.evaluator import BaseKind, Condition, Term
 from inventories.exceptions import BlockedRunningScenario
 from inventories.models import (
     InventoryStream,
+    Layer,
     RunningTask,
     Scenario,
     ScenarioConfigurationError,
@@ -22,7 +23,6 @@ from inventories.models import (
     StreamFilter,
 )
 from inventories.tasks import finalize_inventory, run_inventory_stream
-from layer_manager.models import Layer
 from maps.models import Catchment, GeoDataset, Region
 from materials.models import Material
 from sources.greenhouses.models import NantesGreenhouses
@@ -30,7 +30,7 @@ from utils.object_management.models import User
 
 
 def aggregated_value(layer, name):
-    return layer.layeraggregatedvalue_set.get(name=name)
+    return layer.result_values.get(name=name)
 
 
 class StreamTestBase(TestCase):
@@ -224,8 +224,8 @@ class StreamEvaluationTestCase(StreamTestBase):
         self.assertFalse(layer.staged)
         self.assertEqual(layer.feedstock, self.material)
         self.assertIsNone(layer.algorithm)
-        self.assertEqual(layer.get_feature_collection().objects.count(), 2)
-        self.assertAlmostEqual(aggregated_value(layer, "Total production").value, 0.05)
+        self.assertEqual(layer.features.count(), 2)
+        self.assertAlmostEqual(aggregated_value(layer, "Total production").amount, 0.05)
 
     def test_two_streams_of_one_material_keep_separate_layers(self):
         first = self.run_stream(self.direct_stream(name="Reported"))
@@ -246,7 +246,7 @@ class StreamEvaluationTestCase(StreamTestBase):
         self.assertEqual(layers.count(), 2)
         self.assertEqual(
             sorted(
-                aggregated_value(layer, "Total production").value for layer in layers
+                aggregated_value(layer, "Total production").amount for layer in layers
             ),
             [40.0, 100.0],
         )
@@ -293,8 +293,10 @@ class StreamEvaluationTestCase(StreamTestBase):
         layer = self.run_stream(stream)
         total = aggregated_value(layer, "Sum")
         self.assertEqual(total.unit, "kilograms / year")
-        self.assertAlmostEqual(total.value, 2.0)
-        self.assertAlmostEqual(aggregated_value(layer, "Total production").value, 0.002)
+        self.assertAlmostEqual(total.amount, 2.0)
+        self.assertAlmostEqual(
+            aggregated_value(layer, "Total production").amount, 0.002
+        )
 
     def test_failing_stream_marks_the_scenario_failed(self):
         stream = self.yielding_count_stream()
@@ -361,7 +363,7 @@ class StreamEvaluationTestCase(StreamTestBase):
             )
         layer = self.run_stream(stream)
         total = aggregated_value(layer, "Total production")
-        self.assertAlmostEqual(total.value, 0.5)
+        self.assertAlmostEqual(total.amount, 0.5)
         self.assertEqual(total.unit, "Mg/a")
 
     def test_run_inventory_plans_streams(self):
@@ -393,6 +395,8 @@ class StreamResultPageTestCase(StreamTestBase):
         cls.owner = User.objects.create_user(username="stream-owner")
         cls.scenario.owner = cls.owner
         cls.scenario.save()
+        cls.dataset.owner = cls.owner
+        cls.dataset.save()
 
     def publish_layer(self):
         stream = self.yielding_count_stream()
@@ -438,7 +442,7 @@ class StreamResultPageTestCase(StreamTestBase):
             )
         finalize_inventory.run([True, True], self.scenario.id, str(run_id), plan)
         # A mass without time can only be left from an earlier evaluation.
-        Layer.objects.get(stream=mass).layeraggregatedvalue_set.filter(
+        Layer.objects.get(stream=mass).result_values.filter(
             name="Total production"
         ).update(unit="Mg")
         self.client.force_login(self.owner)
@@ -462,9 +466,7 @@ class StreamResultPageTestCase(StreamTestBase):
 
     def test_result_page_shows_amounts_below_one_with_their_decimals(self):
         layer = self.publish_layer()
-        layer.layeraggregatedvalue_set.filter(name="Total production").update(
-            value=0.7499999999999999
-        )
+        layer.result_values.filter(kind="total").update(amount=0.7499999999999999)
         self.client.force_login(self.owner)
         response = self.client.get(
             reverse("scenario-result", kwargs={"pk": self.scenario.pk})

@@ -4,8 +4,7 @@ from collections import defaultdict
 from django.db.models import F
 from django.http import HttpResponseRedirect
 
-from inventories.models import ScenarioStatus
-from layer_manager.models import LayerAggregatedValue
+from inventories.models import ResultValue, ScenarioStatus
 from maps.views import GeoDataSetPublishedFilteredMapView, MapMixin
 from materials.models import Sample, SampleSeries
 from utils.object_management.permissions import filter_queryset_for_user
@@ -235,9 +234,12 @@ def scenario_cards(scenarios):
     }
     results = {pk: [] for pk in evaluated}
     values = (
-        LayerAggregatedValue.objects.filter(
-            layer__scenario_id__in=evaluated, layer__staged=False
+        ResultValue.objects.filter(
+            layer__scenario_id__in=evaluated,
+            layer__staged=False,
+            process_step="",
         )
+        .exclude(kind=ResultValue.Kind.SEASONAL)
         .select_related("layer__feedstock")
         .order_by("layer__scenario_id", "layer_id", "pk")
     )

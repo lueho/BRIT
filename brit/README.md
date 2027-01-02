@@ -138,7 +138,7 @@ The BRIT Core Module integrates all other modules of the application:
 - distributions
 - interfaces
 - inventories
-- layer_manager
+- layer_manager (migration history only; results belong to inventories)
 - maps
 - materials
 - sources

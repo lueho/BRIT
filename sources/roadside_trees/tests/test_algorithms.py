@@ -287,6 +287,9 @@ class HamburgParkProductionTestCase(TestCase):
         self.assertEqual(entries["Total production"]["unit"], "kg")
         self.assertAlmostEqual(entries["Total production"]["value"], area * 0.5)
         (feature,) = result["features"]
-        self.assertEqual(sorted(feature), ["area", "geom", "yield_average"])
+        self.assertEqual(
+            sorted(feature), ["area", "geom", "production", "yield_average"]
+        )
+        self.assertAlmostEqual(feature["production"], area * 0.5)
         self.assertAlmostEqual(feature["area"], area)
         self.assertAlmostEqual(feature["yield_average"], area * 0.5)

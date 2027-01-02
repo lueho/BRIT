@@ -13,11 +13,45 @@ from .models import (
     InventoryAlgorithmParameter,
     InventoryAlgorithmParameterValue,
     InventoryAmountShare,
+    Layer,
+    ResultValue,
     RunningTask,
     Scenario,
     ScenarioInventoryConfiguration,
     ScenarioStatus,
 )
+
+
+@admin.register(Layer)
+class LayerAdmin(admin.ModelAdmin):
+    list_display = (
+        "name",
+        "scenario",
+        "feedstock",
+        "mass_basis",
+        "algorithm",
+        "stream",
+    )
+    search_fields = ("name", "table_name")
+    list_filter = ("geom_type", "mass_basis")
+    ordering = ("name",)
+
+
+@admin.register(ResultValue)
+class ResultValueAdmin(admin.ModelAdmin):
+    list_display = ("name", "kind", "amount", "unit", "layer")
+    search_fields = ("name",)
+    ordering = ("layer", "name")
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(layer__staged=False)
+
+    def save_model(self, request, obj, form, change):
+        # Explicitly clearing attribution differs from deleting the source.
+        if "component" in form.changed_data and obj.component_id is None:
+            obj.source_component_id = None
+            obj.component_name = ""
+        super().save_model(request, obj, form, change)
 
 
 class _InventoryDependencyAdminMixin:
