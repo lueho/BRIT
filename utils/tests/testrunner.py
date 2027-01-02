@@ -14,6 +14,7 @@ from django.core.management import call_command
 from django.db import connections
 from django.db.models.signals import post_migrate
 from django.dispatch import receiver
+from django.test import TestCase, TransactionTestCase
 from django.test.runner import (
     DiscoverRunner,
     ParallelTestSuite,
@@ -160,7 +161,7 @@ Usage:
         @serial_test
         def test_something(self): ...
 
-All tests marked with @serial_test will always run after all others, with parallelism forced to 1.
+With multiple workers, tests marked with @serial_test run after the parallel suite.
 """
 
 
@@ -208,10 +209,18 @@ class FreshConnectionSuite(unittest.TestSuite):
         return super().run(result, debug=debug)
 
 
+def _flushes_without_restore(test):
+    return (
+        isinstance(test, TransactionTestCase)
+        and not isinstance(test, TestCase)
+        and not test.serialized_rollback
+    )
+
+
 class SerialAwareTestRunner(DiscoverRunner):
     """
     Django test runner with serial test support and initial data loading.
-    - Runs tests marked with @serial_test serially (after all others, parallel=1).
+    - Runs tests marked with @serial_test outside the worker pool.
     - Loads initial data before running tests.
     - Prints timing statistics if --stats is passed.
     """
@@ -297,32 +306,28 @@ class SerialAwareTestRunner(DiscoverRunner):
             else:
                 parallel_tests.append(test)
 
-        requested_parallel = self.parallel
-        if requested_parallel > 1 and parallel_tests:
-            parallel_suite = self.test_suite(parallel_tests)
-            subsuites = partition_suite_by_case(parallel_suite)
-            processes = min(requested_parallel, len(subsuites))
-            self.parallel = processes
-            if processes > 1:
+        if self.parallel > 1 and parallel_tests:
+            subsuites = partition_suite_by_case(self.test_suite(parallel_tests))
+            self.parallel = min(self.parallel, len(subsuites))
+            if self.parallel > 1:
                 parallel_suite = CleanCacheParallelTestSuite(
                     subsuites,
-                    processes,
+                    self.parallel,
                     self.failfast,
                     self.debug_mode,
                     self.buffer,
                 )
-        else:
-            parallel_suite = self.test_suite(parallel_tests)
-            if requested_parallel > 1:
-                self.parallel = 1
+                if serial_tests:
+                    return self.test_suite(
+                        [parallel_suite, FreshConnectionSuite(serial_tests)]
+                    )
+                return parallel_suite
 
-        serial_suite = FreshConnectionSuite(serial_tests)
-
-        if parallel_tests and serial_tests:
-            return self.test_suite([parallel_suite, serial_suite])
-        if serial_tests:
-            return serial_suite
-        return parallel_suite
+        # Without worker clones all cases share the seeded database. An ordinary
+        # TransactionTestCase flushes it and recreates content types with new IDs,
+        # breaking both later TestCases and serialized fixture restoration.
+        self.parallel = 1
+        return self.test_suite(sorted(all_tests, key=_flushes_without_restore))
 
     def run_tests(self, test_labels, extra_tests=None, **kwargs):
         self._extra_tests = extra_tests

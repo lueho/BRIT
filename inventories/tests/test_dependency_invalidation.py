@@ -4,6 +4,7 @@ dependency save atomically; a quiescent scenario is invalidated canonically."""
 
 import threading
 import uuid
+from io import StringIO
 from unittest.mock import patch
 
 from django.contrib.admin.models import LogEntry
@@ -13,6 +14,7 @@ from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.urls import reverse
 
 from bibliography.models import Source
+from distributions.utils import ensure_initial_data as ensure_distribution_data
 from inventories.exceptions import BlockedRunningScenario
 from inventories.models import (
     InventoryAlgorithm,
@@ -27,6 +29,7 @@ from inventories.models import (
 from layer_manager.models import Layer
 from maps.models import Catchment, GeoDataset, Region
 from materials.models import Material, SampleSeries
+from utils.tests.testcases import ensure_test_default_owner
 
 from .test_evaluation_lifecycle import RUN_ID, LifecycleFixtures, _backend, _events_for
 
@@ -367,6 +370,8 @@ class DependencyGuardTestCase(LifecycleFixtures, TestCase):
 
 class DependencyLockRaceTestCase(TransactionTestCase):
     def setUp(self):
+        ensure_test_default_owner()
+        ensure_distribution_data(stdout=StringIO())
         self.owner = User.objects.create_user("race-owner")
         self.region = Region.objects.create(name="race-region", country="DE")
         self.catchment = Catchment.objects.create(
