@@ -24,76 +24,28 @@
           {% endif %}
         </a>
       {% endif %}
-      <div class="sb-sidenav-menu-heading">Tools</div>
-      <a class="nav-link{% nav_active 'maps' %}" href="{% url 'maps_list' %}">
-        <div class="sb-nav-link-icon">
-          <i class="fas fa-globe-europe"></i>
-        </div>
-        <span class="sb-nav-link-text">Maps</span>
-      </a>
-      <a class="nav-link{% nav_active 'materials' %}" href="{% url 'sample-list' %}">
-        <div class="sb-nav-link-icon">
-          <i class="fas fa-leaf"></i>
-        </div>
-        <span class="sb-nav-link-text">Materials</span>
-      </a>
-      <a class="nav-link{% nav_active 'sources' %}" href="{% url 'sources-explorer' %}">
-        <div class="sb-nav-link-icon">
-          <i class="fas fa-diagram-project"></i>
-        </div>
-        <span class="sb-nav-link-text">Sources</span>
-      </a>
-      {% if perms.processes.access_app_feature %}
-        <a class="nav-link{% nav_active 'processes' %}" href="{% url 'processes:process-list' %}">
-          <div class="sb-nav-link-icon">
-            <i class="fas fa-flask"></i>
-          </div>
-          <span class="sb-nav-link-text">Processes</span>
-        </a>
+      {% module_links user as modules %}
+      {% site_links as sites %}
+      {% if modules %}
+        <div class="sb-sidenav-menu-heading">Tools</div>
+        {% for link in modules %}
+          <a class="nav-link{% nav_active link %}" href="{% url link.url_name %}">
+            <div class="sb-nav-link-icon">
+              <i class="fas {{ link.icon }}"></i>
+            </div>
+            <span class="sb-nav-link-text">{{ link.label }}</span>
+          </a>
+        {% endfor %}
       {% endif %}
-      <a class="nav-link{% nav_active 'inventories' %}" href="{% url 'scenario-list' %}">
-        <div class="sb-nav-link-icon">
-          <i class="fas fa-chart-bar"></i>
-        </div>
-        <span class="sb-nav-link-text">Inventories</span>
-      </a>
-      <a class="nav-link{% nav_active 'bibliography' %}" href="{% url 'source-list' %}">
-        <div class="sb-nav-link-icon">
-          <i class="fas fa-book"></i>
-        </div>
-        <span class="sb-nav-link-text">Bibliography</span>
-      </a>
       <div class="sb-sidenav-menu-heading">Sites</div>
-      <a class="nav-link{% nav_active 'waste-atlas' %}" href="{% url 'waste-atlas-overview' %}">
-        <div class="sb-nav-link-icon">
-          <i class="fas fa-map-marked-alt"></i>
-        </div>
-        <span class="sb-nav-link-text">Waste Atlas</span>
-      </a>
-      <a class="nav-link{% nav_active 'learning' %}" href="{% url 'learning' %}">
-        <div class="sb-nav-link-icon">
-          <i class="fas fa-graduation-cap"></i>
-        </div>
-        <span class="sb-nav-link-text">Learning</span>
-      </a>
-      <a class="nav-link{% nav_active 'r-analysis' %}" href="{% url 'r-analysis' %}">
-        <div class="sb-nav-link-icon">
-          <i class="fas fa-chart-line"></i>
-        </div>
-        <span class="sb-nav-link-text">R Analysis</span>
-      </a>
-      <a class="nav-link{% nav_active 'about' %}" href="{% url 'about' %}">
-        <div class="sb-nav-link-icon">
-          <i class="fas fa-info-circle"></i>
-        </div>
-        <span class="sb-nav-link-text">About</span>
-      </a>
-      <a class="nav-link{% nav_active 'privacy' %}" href="{% url 'privacypolicy' %}">
-        <div class="sb-nav-link-icon">
-          <i class="fas fa-shield-alt"></i>
-        </div>
-        <span class="sb-nav-link-text">Privacy Policy</span>
-      </a>
+      {% for link in sites %}
+        <a class="nav-link{% nav_active link %}" href="{% url link.url_name %}">
+          <div class="sb-nav-link-icon">
+            <i class="fas {{ link.icon }}"></i>
+          </div>
+          <span class="sb-nav-link-text">{{ link.label }}</span>
+        </a>
+      {% endfor %}
     </div>
   </div>
   <div class="sb-sidenav-footer">

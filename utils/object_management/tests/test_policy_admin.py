@@ -639,6 +639,25 @@ class ReviewActionAdminTests(TestCase):
         self.assertNotIn(orphan, list(model_admin.get_queryset(request)))
         self.assertFalse(model_admin.has_view_permission(request, orphan))
 
+    def test_history_remains_readable_only_to_admins_after_target_app_is_disabled(self):
+        disabled = ContentType.objects.create(app_label="disabled", model="record")
+        ReviewAction.objects.filter(pk=self.event.pk).update(content_type=disabled)
+        event = ReviewAction.objects.get(pk=self.event.pk)
+        label = f"disabled.record:{event.object_id}"
+        self.client.force_login(self.superuser)
+        for url in (
+            reverse("admin:object_management_reviewaction_changelist"),
+            reverse("admin:object_management_reviewaction_change", args=[event.pk]),
+        ):
+            with self.subTest(url=url):
+                self.assertContains(self.client.get(url), label)
+
+        model_admin = admin.site._registry[ReviewAction]
+        request = RequestFactory().get("/admin/")
+        request.user = self.owner
+        self.assertNotIn(event, model_admin.get_queryset(request))
+        self.assertFalse(model_admin.has_view_permission(request, event))
+
     def test_changelist_admits_core_participants_without_model_permission(self):
         # Owner and model moderator hold no view_reviewaction permission;
         # active-actor class admission plus the scoped queryset must still

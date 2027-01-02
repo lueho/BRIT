@@ -243,6 +243,9 @@ The descriptor currently declares:
 - `public_mount`
 - `sitemap_items`
 - `geojson_cache_warmer`
+- `geojson_cache_option`
+- `legacy_dataset_names`
+- `dataset_runtime_compatibilities`
 
 `app_config` is also used to derive the app module path for optional plugin-side integrations such as exports.
 
@@ -383,7 +386,7 @@ Key reusable surfaces include:
   - the shared model for bibliographic references
 - `bibliography` author, licence, URL validation, and reference-management functionality
   - shared handling of reference metadata rather than domain-local implementations
-- `utils.forms.SourcesFieldMixin`
+- `bibliography.forms.SourcesFieldMixin`
   - shared form integration for a `sources` many-to-many field that points to `bibliography.Source`
   - includes the reference selection widget and autocomplete integration
 
@@ -399,7 +402,7 @@ Source-domain apps should also reuse BRIT's general UI plumbing where it already
 
 Important examples include:
 
-- `utils.forms.SourcesFieldMixin`
+- `bibliography.forms.SourcesFieldMixin`
   - for reference selection
 - `utils.forms.UserCreatedObjectFormMixin`
   - for secure object-reference validation in forms
@@ -428,6 +431,12 @@ Optional plugin metadata should be used only when the plugin actually participat
   - contribute canonical URL paths to the composed sitemap list
 - `geojson_cache_warmer`
   - let maps orchestration warm plugin-owned GeoJSON caches without direct imports
+- `geojson_cache_option`
+  - supply the flag name and display label for this warmer in `warm_geojson_cache`
+- `dataset_runtime_compatibilities` and `legacy_dataset_names`
+  - register runtime models and any additional legacy choices for `GeoDataset.model_name`
+- `inventory_provider` on the app's `AppConfig`
+  - expose the domain's algorithms to Inventories and resolve historical task names
 - `exports` capability plus `<app>.exports`
   - register plugin-owned file exports from the source-domain app startup path
 

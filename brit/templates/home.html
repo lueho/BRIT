@@ -26,185 +26,51 @@
           </div>
         </div>
       </header>
-      <section id="featured-results" aria-labelledby="featured-results-heading">
-        <h2 id="featured-results-heading" class="discovery-section-heading">Featured tools &amp; project results</h2>
-        <p class="discovery-section-hint">Three ways to explore BRIT in action.</p>
-        <div class="discovery-grid">
-          {% for feature in featured_destinations %}
-            {% include "includes/featured_destination_card.html" with feature=feature only %}
-          {% endfor %}
-        </div>
-      </section>
-      <section id="modules" aria-labelledby="modules-heading">
-        <h2 id="modules-heading" class="discovery-section-heading">Browse the modules</h2>
-        <div class="row g-4">
-          <!-- Maps Card -->
-          <div class="col-12 col-sm-6 col-xl-4 col-xxl-3">
-            <div class="card shadow h-100">
-              <div class="card-header bg-light border-0 py-3">
-                <h5 class="mb-0">
-                  <a href="{% url 'maps_list' %}"
-                     class="text-decoration-none text-body text-decoration-underline-hover">
-                    <i class="fas fa-fw fa-globe-europe me-2"></i>Maps
-                  </a>
-                </h5>
-              </div>
-              <div class="card-img-top">
-                <a class="d-flex align-items-center justify-content-center stretched-link"
-                   href="{% url 'maps_list' %}">
-                  <img class="w-100 m-0"
-                       src="{% static 'img/maps_cover_card.png' %}"
-                       alt="Maps Module Cover Image">
-                </a>
-              </div>
-              <div class="card-body">
-                <p class="card-text">
-                  Explore maps of sources of bioresources found in the implemented case studies. You can
-                  filter and find out more about the spatial distribution of potential resources.
-                </p>
-              </div>
-            </div>
-          </div>
-          <!-- Materials Card -->
-          <div class="col-12 col-sm-6 col-xl-4 col-xxl-3">
-            <div class="card shadow h-100">
-              <div class="card-header bg-light border-0 py-3">
-                <h5 class="mb-0">
-                  <a href="{% url 'sample-list' %}"
-                     class="text-decoration-none text-body text-decoration-underline-hover">
-                    <i class="fas fa-fw fa-leaf me-2"></i>Materials
-                  </a>
-                </h5>
-              </div>
-              <div class="card-img">
-                <a class="d-flex align-items-center justify-content-center stretched-link"
-                   href="{% url 'sample-list' %}">
-                  <img class="w-100 m-0"
-                       src="{% static 'img/materials_cover_card.png' %}"
-                       alt="Materials Module Cover Image">
-                </a>
-              </div>
-              <div class="card-body">
-                <p class="card-text">
-                  This is a database of materials that are bioresources found in the implemented case studies.
-                  It characterizes the material composition and its seasonal change.
-                </p>
-              </div>
-            </div>
-          </div>
-          <!-- Sources Card -->
-          <div class="col-12 col-sm-6 col-xl-4 col-xxl-3">
-            <div class="card shadow h-100">
-              <div class="card-header bg-light border-0 py-3">
-                <h5 class="mb-0">
-                  <a href="{% url 'sources-explorer' %}"
-                     class="text-decoration-none text-body text-decoration-underline-hover">
-                    <i class="fas fa-fw fa-expand-arrows-alt me-2"></i>Sources
-                  </a>
-                </h5>
-              </div>
-              <div class="card-img">
-                <a class="d-flex align-items-center justify-content-center stretched-link"
-                   href="{% url 'sources-explorer' %}">
-                  <img class="w-100 m-0 p-1"
-                       src="{% static 'img/sources_cover_card.png' %}"
-                       alt="Sources Module Cover Image">
-                </a>
-              </div>
-              <div class="card-body">
-                <p class="card-text">
-                  Bioresources are generated in various ways. This module provides models for sources of
-                  bioresources.
-                </p>
-              </div>
-            </div>
-          </div>
-          <!-- Inventories Card -->
-          <div class="col-12 col-sm-6 col-xl-4 col-xxl-3">
-            <div class="card shadow h-100">
-              <div class="card-header bg-light border-0 py-3">
-                <h5 class="mb-0">
-                  <a href="{% url 'scenario-list' %}"
-                     class="text-decoration-none text-body text-decoration-underline-hover">
-                    <i class="fas fa-fw fa-chart-bar me-2"></i>Inventories
-                  </a>
-                </h5>
-              </div>
-              <div class="card-img-top">
-                <a class="d-flex align-items-center justify-content-center stretched-link"
-                   href="{% url 'scenario-list' %}">
-                  <img class="w-100 m-0 p-1"
-                       src="{% static 'img/cover_card_inventories.png' %}"
-                       alt="Inventories Module Cover Image">
-                </a>
-              </div>
-              <div class="card-body">
-                <p class="card-text">
-                  Inventories are case studies about which bioresources are available in a given region.
-                  Explore ready case studies from our research projects or create your own scenarios.
-                </p>
-              </div>
-            </div>
-          </div>
-          <!-- Bibliography Card -->
-          <div class="col-12 col-sm-6 col-xl-4 col-xxl-3">
-            <div class="card shadow h-100">
-              <div class="card-header bg-light border-0 py-3">
-                <h5 class="mb-0">
-                  <a href="{% url 'source-list' %}"
-                     class="text-decoration-none text-body text-decoration-underline-hover">
-                    <i class="fas fa-fw fa-book me-2"></i>Bibliography
-                  </a>
-                </h5>
-              </div>
-              <div class="card-img-top">
-                <a class="d-flex align-items-center justify-content-center stretched-link"
-                   href="{% url 'source-list' %}">
-                  <img class="w-100 m-0"
-                       src="{% static 'img/bibliography_cover_card.png' %}"
-                       alt="Bibliography Module Cover Image">
-                </a>
-              </div>
-              <div class="card-body">
-                <p class="card-text">
-                  This is a library of sources that contain valuable information about bioresources. The
-                  sources can be explored and managed here. Any source from the library can be referred to
-                  in the respective models in the other modules.
-                </p>
-              </div>
-            </div>
-          </div>
-          <!-- Processes Card -->
-          {% if perms.processes.access_app_feature %}
-            <div class="col-12 col-sm-6 col-xl-4 col-xxl-3">
-              <div class="card shadow h-100">
-                <div class="card-header bg-light border-0 py-3">
-                  <h5 class="mb-0">
-                    <a href="{% url 'processes:process-list' %}"
-                       class="text-decoration-none text-body text-decoration-underline-hover">
-                      <i class="fas fa-fw fa-flask me-2"></i>Processes
-                    </a>
-                  </h5>
-                </div>
-                <div class="card-img">
-                  <a class="d-flex align-items-center justify-content-center stretched-link"
-                     href="{% url 'processes:process-list' %}">
-                    <img class="w-100 m-0"
-                         src="{% static 'img/processes_cover_card.png' %}"
-                         alt="Organic residues fed into a reactor that turns them into biogas, compost and other products">
-                  </a>
-                </div>
-                <div class="card-body">
-                  <p class="card-text">
-                    Explore and compare material-conversion processes with operating parameters, input/output materials, and
-                    literature references.
-                  </p>
-                </div>
-              </div>
-            </div>
+      {% if featured_destinations %}
+        <section id="featured-results" aria-labelledby="featured-results-heading">
+          <h2 id="featured-results-heading" class="discovery-section-heading">Featured tools &amp; project results</h2>
+          {% if featured_destinations|length == 3 %}
+            <p class="discovery-section-hint">Three ways to explore BRIT in action.</p>
           {% endif %}
-        </div>
-      </section>
+          <div class="discovery-grid">
+            {% for feature in featured_destinations %}
+              {% include "includes/featured_destination_card.html" with feature=feature only %}
+            {% endfor %}
+          </div>
+        </section>
+      {% endif %}
+      {% if module_cards %}
+        <section id="modules" aria-labelledby="modules-heading">
+          <h2 id="modules-heading" class="discovery-section-heading">Browse the modules</h2>
+          <div class="row g-4">
+            {% for card in module_cards %}
+              <div class="col-12 col-sm-6 col-xl-4 col-xxl-3">
+                <div class="card shadow h-100">
+                  <div class="card-header bg-light border-0 py-3">
+                    <h5 class="mb-0">
+                      <a href="{% url card.url_name %}"
+                         class="text-decoration-none text-body text-decoration-underline-hover">
+                        <i class="fas fa-fw {{ card.card_icon|default:card.icon }} me-2"></i>{{ card.label }}
+                      </a>
+                    </h5>
+                  </div>
+                  <div class="{{ card.image_container }}">
+                    <a class="d-flex align-items-center justify-content-center stretched-link"
+                       href="{% url card.url_name %}">
+                      <img class="w-100 m-0{% if card.image_padding %} p-1{% endif %}"
+                           src="{% static card.image_path %}"
+                           alt="{{ card.image_alt }}">
+                    </a>
+                  </div>
+                  <div class="card-body">
+                    <p class="card-text">{{ card.description }}</p>
+                  </div>
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        </section>
+      {% endif %}
     </div>
   </div>
 {% endblock content %}

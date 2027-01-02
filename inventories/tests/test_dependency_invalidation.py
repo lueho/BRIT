@@ -13,6 +13,7 @@ from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.urls import reverse
 
 from bibliography.models import Source
+from distributions.utils import ensure_initial_data as ensure_distribution_data
 from inventories.exceptions import BlockedRunningScenario
 from inventories.models import (
     InventoryAlgorithm,
@@ -29,6 +30,7 @@ from inventories.models import (
 )
 from maps.models import Catchment, GeoDataset, Region
 from materials.models import Material, SampleSeries
+from utils.tests.testcases import ensure_test_default_owner
 from utils.tests.testrunner import serial_test
 
 from .test_evaluation_lifecycle import RUN_ID, LifecycleFixtures, _backend, _events_for
@@ -373,10 +375,9 @@ class DependencyGuardTestCase(LifecycleFixtures, TestCase):
 
 @serial_test
 class DependencyLockRaceTestCase(TransactionTestCase):
-    # Share the serial phase's seeded snapshot, not a post-flush database.
-    serialized_rollback = True
-
     def setUp(self):
+        ensure_test_default_owner()
+        ensure_distribution_data()
         self.owner = User.objects.create_user("race-owner")
         self.region = Region.objects.create(name="race-region", country="DE")
         self.catchment = Catchment.objects.create(

@@ -14,7 +14,6 @@ from maps.db_functions import SimplifyPreserveTopology
 from maps.signals import get_geojson_cache
 from maps.utils import (
     AUTHZ_GEOJSON_CACHE_PREFIX,
-    build_collection_cache_key,
     cache_rendered_geojson,
     rendered_geojson_cache_key,
 )
@@ -23,6 +22,7 @@ from sources.waste_collection.geojson import (
     GEOMETRY_SIMPLIFY_TOLERANCE,
     Collection,
     WasteCollectionGeometrySerializer,
+    build_collection_cache_key,
     exclude_published_predecessors,
 )
 from sources.waste_collection.models import WasteFlyer

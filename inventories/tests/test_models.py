@@ -1,4 +1,3 @@
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -17,6 +16,7 @@ from sources.greenhouses.inventory.algorithms import (
 from ..evaluations import ScenarioResult
 from ..exceptions import BlockedRunningScenario
 from ..models import (
+    FeedstockNotImplemented,
     GeoDataset,
     InventoryAlgorithm,
     InventoryAlgorithmParameter,
@@ -30,6 +30,7 @@ from ..models import (
     ScenarioInventoryConfiguration,
     ScenarioStatus,
 )
+from .fixtures import PARK_METHOD, TREE_METHOD
 
 
 class ScenarioTestCase(TestCase):
@@ -42,7 +43,10 @@ class ScenarioTestCase(TestCase):
 
         geodataset = GeoDataset.objects.create(name="Test Dataset", region=region)
         algorithm = InventoryAlgorithm.objects.create(
-            name="Test Algorithm", geodataset=geodataset
+            name="Test Algorithm",
+            geodataset=geodataset,
+            source_module="inventories.algorithms",
+            function_name="count_based_production",
         )
         algorithm.feedstocks.add(feedstock1)
 
@@ -244,35 +248,56 @@ class ScenarioTestCase(TestCase):
             algorithm,
         )
 
-    @patch("inventories.models.importlib.import_module")
-    @patch("inventories.models.pkgutil.iter_modules")
-    def test_available_modules_includes_nested_sources_inventory_modules(
-        self, mock_iter_modules, mock_import_module
-    ):
-        mock_iter_modules.return_value = [
-            SimpleNamespace(name="greenhouses", ispkg=True),
-            SimpleNamespace(name="tests", ispkg=True),
-            SimpleNamespace(name="views", ispkg=False),
-        ]
-
-        def import_module_side_effect(module_path):
-            if module_path == "sources.greenhouses.inventory.algorithms":
-                return SimpleNamespace(InventoryAlgorithms=object())
-            if module_path == "sources.tests.inventory.algorithms":
-                raise ModuleNotFoundError(name="sources.tests.inventory")
-            raise AssertionError(f"Unexpected import attempt: {module_path}")
-
-        mock_import_module.side_effect = import_module_side_effect
-
+    def test_available_modules_come_from_installed_providers(self):
         self.assertEqual(
             InventoryAlgorithm.available_modules(),
             [
                 "inventories.algorithms",
                 "flexibi_hamburg",
                 "sources.greenhouses.inventory.algorithms",
+                "sources.roadside_trees.inventory.algorithms",
+                "sources.sotasen.inventory.algorithms",
+                "sources.urban_green_spaces.inventory.algorithms",
             ],
         )
-        mock_iter_modules.assert_called_once()
+
+    def test_park_algorithm_resolves_historical_and_current_references(self):
+        algorithm = InventoryAlgorithm.objects.create(
+            name="Park Algorithm",
+            source_module="flexibi_hamburg",
+            function_name="hamburg_park_production",
+            geodataset=GeoDataset.objects.get(name="Test Dataset"),
+        )
+
+        self.assertEqual(
+            algorithm.module_path, "sources.urban_green_spaces.inventory.algorithms"
+        )
+        for module in (
+            "flexibi_hamburg",
+            "case_studies.flexibi_hamburg.algorithms",
+            "sources.roadside_trees.inventory.algorithms",
+            algorithm.module_path,
+        ):
+            with self.subTest(module=module):
+                reference = f"{module}:hamburg_park_production"
+                self.assertEqual(
+                    InventoryAlgorithm.from_task_reference(reference), algorithm
+                )
+                self.assertEqual(
+                    InventoryAlgorithm.build_task_reference(
+                        module, "hamburg_park_production"
+                    ),
+                    algorithm.task_reference,
+                )
+
+    def test_unregistered_algorithm_is_never_imported(self):
+        algorithm = InventoryAlgorithm(
+            source_module="unregistered.algorithms", function_name="example"
+        )
+        with patch("importlib.import_module") as importer:
+            with self.assertRaisesRegex(ModuleNotFoundError, "unregistered.algorithms"):
+                algorithm.execute()
+        importer.assert_not_called()
 
     def test_inventory_algorithm_execute_uses_resolved_callable(self):
         algorithm = InventoryAlgorithm.objects.create(
@@ -449,13 +474,29 @@ class ScenarioTestCase(TestCase):
         self.assertEqual(config["inventory_algorithm"], algorithm)
         self.assertEqual(config["parameters"], [{"point_yield": value.id}])
 
+    def test_disabled_method_cannot_use_another_algorithms_feedstock(self):
+        material = Material.objects.get(name="Feedstock 1")
+        unavailable = InventoryAlgorithm.objects.create(
+            name="Unavailable",
+            source_module="disabled.inventory.algorithms",
+            function_name="other_production",
+            geodataset=GeoDataset.objects.get(name="Test Dataset"),
+            default=True,
+        )
+        unavailable.feedstocks.add(material)
+        self.assertIn(material, self.scenario.available_feedstocks())
+        self.assertNotIn(unavailable, self.scenario.default_inventory_algorithms())
+        with self.assertRaises(FeedstockNotImplemented):
+            self.scenario.add_inventory_algorithm(material, unavailable)
+        self.assertFalse(self.scenario.configuration().exists())
+
     def test_add_inventory_algorithm_creates_config_rows_atomically(self):
         """add_inventory_algorithm must create all config rows inside transaction.atomic."""
         material = Material.objects.get(name="Feedstock 1")
         feedstock = material
         geodataset = GeoDataset.objects.get(name="Test Dataset")
         algorithm = InventoryAlgorithm.objects.create(
-            name="Atomic Test Algorithm", geodataset=geodataset
+            name="Atomic Test Algorithm", geodataset=geodataset, **TREE_METHOD
         )
         algorithm.feedstocks.add(material)
         parameter = InventoryAlgorithmParameter.objects.create(
@@ -662,7 +703,10 @@ class ScenarioTestCase(TestCase):
         algorithm_a.default = True
         algorithm_a.save()
         algorithm_b = InventoryAlgorithm.objects.create(
-            name="Second Default Algorithm", geodataset=geodataset, default=True
+            name="Second Default Algorithm",
+            geodataset=geodataset,
+            default=True,
+            **TREE_METHOD,
         )
         algorithm_b.feedstocks.add(material)
         parameter = InventoryAlgorithmParameter.objects.create(
@@ -803,7 +847,7 @@ class MaterialFeedstockContractTestCase(TestCase):
             name="Contract Dataset", region=cls.region
         )
         cls.algorithm = InventoryAlgorithm.objects.create(
-            name="Contract Algorithm", geodataset=cls.geodataset
+            name="Contract Algorithm", geodataset=cls.geodataset, **TREE_METHOD
         )
         cls.algorithm.feedstocks.add(cls.material)
 
@@ -895,11 +939,17 @@ class ScenarioEnclosingRegionGeodatasetTestCase(TestCase):
             name="Elsewhere dataset", region=elsewhere
         )
         cls.country_algorithm = InventoryAlgorithm.objects.create(
-            name="Country algorithm", geodataset=cls.country_dataset, default=True
+            name="Country algorithm",
+            geodataset=cls.country_dataset,
+            default=True,
+            **TREE_METHOD,
         )
         cls.country_algorithm.feedstocks.add(cls.feedstock)
         elsewhere_algorithm = InventoryAlgorithm.objects.create(
-            name="Elsewhere algorithm", geodataset=cls.elsewhere_dataset, default=True
+            name="Elsewhere algorithm",
+            geodataset=cls.elsewhere_dataset,
+            default=True,
+            **PARK_METHOD,
         )
         elsewhere_algorithm.feedstocks.add(cls.feedstock)
 

@@ -10,19 +10,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db import connection
 from django.http import Http404, QueryDict
 
-from maps.filters import NutsRegionFilterSet
-from maps.models import NutsRegion
-from maps.registry import get_source_domain_dataset_runtime_compatibility
-
-LEGACY_DATASET_RUNTIME_COMPATIBILITY = {
-    "NutsRegion": {
-        "model": NutsRegion,
-        "filterset_class": NutsRegionFilterSet,
-        "template_name": "nuts_region_map.html",
-        "features_api_basename": "api-nuts-region",
-        "apply_user_visibility_filter": True,
-    }
-}
+from maps.registry import get_dataset_runtime_compatibility
 
 IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # The hyphen keeps this lookup distinct from every valid column name.
@@ -748,22 +736,11 @@ class LocalRelationDatasetRuntimeAdapter:
         return columns
 
 
-def get_dataset_runtime_compatibility(runtime_model_name):
-    compatibility = LEGACY_DATASET_RUNTIME_COMPATIBILITY.get(runtime_model_name)
-    if compatibility is not None:
-        return compatibility
-    return get_source_domain_dataset_runtime_compatibility(runtime_model_name)
-
-
 def get_dataset_runtime_adapter(dataset):
-    runtime_configuration = dataset.get_runtime_configuration()
-    if (
-        runtime_configuration is not None
-        and runtime_configuration.backend_type == "local_relation"
-    ):
+    if dataset.uses_local_relation:
         return LocalRelationDatasetRuntimeAdapter(
             dataset=dataset,
-            runtime_configuration=runtime_configuration,
+            runtime_configuration=dataset.get_runtime_configuration(),
         )
     runtime_model_name = dataset.get_runtime_model_name()
     compatibility = get_dataset_runtime_compatibility(runtime_model_name)
@@ -771,26 +748,12 @@ def get_dataset_runtime_adapter(dataset):
         raise ImproperlyConfigured(
             f"No dataset runtime compatibility registered for {runtime_model_name}."
         )
-    if isinstance(compatibility, dict):
-        model = compatibility["model"]
-        filterset_class = compatibility["filterset_class"]
-        template_name = compatibility["template_name"]
-        apply_user_visibility_filter = compatibility["apply_user_visibility_filter"]
-        features_api_basename = compatibility["features_api_basename"]
-    else:
-        model = compatibility.resolve_model()
-        filterset_class = compatibility.resolve_filterset_class()
-        template_name = compatibility.template_name
-        apply_user_visibility_filter = compatibility.apply_user_visibility_filter
-        features_api_basename = compatibility.features_api_basename
     return DatasetRuntimeAdapter(
         dataset=dataset,
         runtime_model_name=runtime_model_name,
-        model=model,
-        filterset_class=filterset_class,
-        template_name=template_name,
-        features_api_basename=(
-            dataset.get_features_api_basename() or features_api_basename
-        ),
-        apply_user_visibility_filter=apply_user_visibility_filter,
+        model=compatibility.resolve_model(),
+        filterset_class=compatibility.resolve_filterset_class(),
+        template_name=compatibility.template_name,
+        features_api_basename=dataset.get_features_api_basename(),
+        apply_user_visibility_filter=compatibility.apply_user_visibility_filter,
     )

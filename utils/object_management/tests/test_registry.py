@@ -4,7 +4,9 @@ from unittest.mock import patch
 from django.apps import apps
 from django.contrib.auth.models import AnonymousUser, Group, Permission, User
 from django.contrib.contenttypes.models import ContentType
-from django.test import TestCase
+from django.core.exceptions import ImproperlyConfigured
+from django.test import SimpleTestCase, TestCase
+from django.test.utils import isolate_apps
 
 from bibliography.models import Author, Source, SourceAuthor
 from distributions.models import TemporalDistribution, Timestep
@@ -25,7 +27,7 @@ from sources.greenhouses.models import (
 )
 from sources.waste_collection.models import CollectionCatchment
 
-from .. import checks
+from .. import checks, registry
 from ..models import ObjectEditorGrant, UserCreatedObject
 from ..policy import (
     decide,
@@ -49,6 +51,27 @@ def model_permission(model, codename):
         content_type=ContentType.objects.get_for_model(model, for_concrete_model=False),
         codename=codename,
     )
+
+
+class AppPolicyTests(SimpleTestCase):
+    def test_isolated_model_registry_does_not_overwrite_installed_policies(self):
+        installed = MODEL_POLICIES.copy()
+        with isolate_apps("utils.object_management"):
+            self.assertEqual(MODEL_POLICIES, installed)
+
+    def test_only_installed_apps_contribute_policies(self):
+        properties = apps.get_app_config("properties")
+        policies = registry.collect_model_policies([properties])
+        self.assertEqual(set(policies), {"properties.unit", "properties.property"})
+        self.assertTrue(all(policy.contributor for policy in policies.values()))
+
+    def test_app_cannot_declare_a_policy_for_another_app(self):
+        config = SimpleNamespace(
+            label="example",
+            object_policies={"properties.unit": MODEL_POLICIES["properties.unit"]},
+        )
+        with self.assertRaisesMessage(ImproperlyConfigured, "properties.unit"):
+            registry.collect_model_policies([config])
 
 
 class RegistryClassificationTests(TestCase):

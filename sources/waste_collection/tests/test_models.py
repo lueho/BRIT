@@ -817,6 +817,27 @@ class CollectionStatisticsAccessorsTestCase(TestCase):
             _ = [value.owner.username for value in values]
 
 
+class CollectionMeasurementDisplayTests(TestCase):
+    def test_only_collection_metrics_round_to_one_decimal(self):
+        for model in (CollectionPropertyValue, AggregatedCollectionPropertyValue):
+            for name, average, deviation in (
+                (" Connection rate (%)", 12.3, 0.6),
+                ("specific waste collected", 12.3, 0.6),
+                ("Total waste collected", 12.3, 0.6),
+                ("Dry matter", 12.34, 0.56),
+            ):
+                with self.subTest(model=model, name=name):
+                    value = model(
+                        property=Property(name=name),
+                        average=12.34,
+                        standard_deviation=0.56,
+                    )
+                    self.assertEqual(value.display_average, average)
+                    self.assertEqual(value.display_standard_deviation, deviation)
+                    value.standard_deviation = None
+                    self.assertIsNone(value.display_standard_deviation)
+
+
 class CollectionPropertyValueYearIndicatorTestCase(TestCase):
     @classmethod
     def setUpTestData(cls):

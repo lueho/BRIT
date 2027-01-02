@@ -11,36 +11,14 @@ from utils.object_management.registry import (
 
 ROLE_REGISTERED = "registered"
 ROLE_EDITORS = "editors"
-ROLE_LIBRARIANS = "librarians"
 ROLE_ADMINISTRATORS = "administrators"
-ROLE_ANALYSIS_API = "analysis_api"
 
 MODERATORS_GROUP_NAME = getattr(settings, "REVIEW_MODERATORS_GROUP_NAME", "moderators")
-
-MANAGED_ROLES = (
-    ROLE_REGISTERED,
-    ROLE_EDITORS,
-    ROLE_LIBRARIANS,
-    MODERATORS_GROUP_NAME,
-    ROLE_ADMINISTRATORS,
-    ROLE_ANALYSIS_API,
-)
 
 ADMIN_PERMISSION_MODEL = "object_management.reviewaction"
 ADMIN_PERMISSION_CODENAME = "administer_objects"
 
-ANALYSIS_API_PERMISSION_MODEL = "waste_collection.collection"
-ANALYSIS_API_PERMISSION_CODENAME = "access_analysis_api"
-
 _CRUD_ACTIONS = ("add", "change", "delete", "view")
-
-_LIBRARIAN_MODELS = frozenset(
-    {
-        "bibliography.author",
-        "bibliography.licence",
-        "bibliography.source",
-    }
-)
 
 
 def _labels(kind, contributor=None):
@@ -65,10 +43,9 @@ def role_manifest():
     contributor = _labels(KIND_REVIEWABLE, contributor=True)
     curated = _labels(KIND_REVIEWABLE, contributor=False)
     reviewable = contributor | curated
-    return {
+    manifest = {
         ROLE_REGISTERED: _crud_permissions(contributor),
         ROLE_EDITORS: _crud_permissions(reviewable),
-        ROLE_LIBRARIANS: _crud_permissions(_LIBRARIAN_MODELS),
         MODERATORS_GROUP_NAME: {
             (label, f"can_moderate_{label.rsplit('.', 1)[1]}") for label in reviewable
         },
@@ -76,17 +53,27 @@ def role_manifest():
             (ADMIN_PERMISSION_MODEL, ADMIN_PERMISSION_CODENAME),
         }
         | _crud_permissions(reviewable | _labels(KIND_PUBLIC_CATALOGUE)),
-        ROLE_ANALYSIS_API: {
-            (ANALYSIS_API_PERMISSION_MODEL, ANALYSIS_API_PERMISSION_CODENAME),
-        },
     }
+    for config in apps.get_app_configs():
+        for role, models in getattr(config, "role_crud_models", {}).items():
+            labels = (f"{config.label}.{name}" for name in models)
+            manifest.setdefault(role, set()).update(_crud_permissions(labels))
+    for role, permission in _privileged_role_permissions():
+        manifest.setdefault(role, set()).add(permission)
+    return manifest
 
 
+def _privileged_role_permissions():
+    for config in apps.get_app_configs():
+        for role, grants in getattr(config, "privileged_role_permissions", {}).items():
+            for model, codename in grants:
+                yield role, (f"{config.label}.{model}", codename)
+
+
+MANAGED_ROLES = tuple(role_manifest())
 _PRIVILEGED_PERMISSIONS = frozenset(
-    {
-        (ADMIN_PERMISSION_MODEL, ADMIN_PERMISSION_CODENAME),
-        (ANALYSIS_API_PERMISSION_MODEL, ANALYSIS_API_PERMISSION_CODENAME),
-    }
+    {(ADMIN_PERMISSION_MODEL, ADMIN_PERMISSION_CODENAME)}
+    | {permission for _, permission in _privileged_role_permissions()}
 )
 
 
@@ -110,6 +97,9 @@ def resolve_permission(model_label, codename):
 def role_state():
     state = {}
     missing_rows = []
+    # Disabled apps may still have grants on a shared database. Reconcile
+    # these when the app and its permission declarations are installed again.
+    installed = {config.label for config in apps.get_app_configs()}
     for role, required in role_manifest().items():
         required_permissions = set()
         for label, codename in sorted(required):
@@ -118,7 +108,13 @@ def role_state():
             except (Permission.DoesNotExist, LookupError):
                 missing_rows.append((label, codename))
         group = Group.objects.filter(name=role).first()
-        granted = set(group.permissions.all()) if group else set()
+        granted = set()
+        if group:
+            granted.update(
+                group.permissions.filter(
+                    content_type__app_label__in=installed
+                ).select_related("content_type")
+            )
         state[role] = {
             "required": required_permissions,
             "missing": required_permissions - granted,

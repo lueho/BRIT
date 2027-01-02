@@ -1,7 +1,9 @@
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import urlparse
 
 from cookie_consent.models import Cookie, CookieGroup
+from django.apps import apps
 from django.conf import settings
 from django.template.loader import render_to_string
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
@@ -325,6 +327,14 @@ class BreadcrumbStaticPageTests(TestCase):
             '<li aria-current="page" class="breadcrumb-item active">Learning</li>',
             html=True,
         )
+
+    def test_learning_page_only_offers_contributed_course_links(self):
+        url = reverse("learning")
+        link = f'href="{reverse("collection-list")}"'
+        self.assertContains(self.client.get(url), link)
+        config = apps.get_app_config("waste_collection")
+        with patch.object(config, "biocycle_links", (), create=True):
+            self.assertNotContains(self.client.get(url), link)
 
     def test_privacy_policy_uses_human_breadcrumb_label(self):
         response = self.client.get(reverse("privacypolicy"))
@@ -1112,6 +1122,14 @@ class MapsExplorerTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "explorer-card")
+
+    def test_source_map_cards_require_a_contribution(self):
+        url = reverse("maps-explorer")
+        link = f'href="{reverse("roadside-tree-map")}"'
+        self.assertContains(self.client.get(url), link)
+        config = apps.get_app_config("roadside_trees")
+        with patch.object(config, "map_explorer_cards", (), create=True):
+            self.assertNotContains(self.client.get(url), link)
 
     def test_nuts_count_covers_only_the_current_vintage(self):
         from maps.models import NutsRegion, NutsVintage

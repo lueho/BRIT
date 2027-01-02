@@ -114,7 +114,7 @@ SECURE_CSP_REPORT_ONLY = {
 
 # Database configuration
 DATABASES["default"] = dj_database_url.config(conn_max_age=600, ssl_require=True)
-DATABASES["default"]["ENGINE"] = "django.contrib.gis.db.backends.postgis"
+DATABASES["default"]["ENGINE"] = POSTGRES_ENGINE
 
 STATICFILES_LOCATION = "static"
 STATIC_URL = f"https://{AWS_S3_CUSTOM_DOMAIN}/{STATICFILES_LOCATION}/"

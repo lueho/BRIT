@@ -1,6 +1,7 @@
 import json
 from unittest.mock import patch
 
+from django.apps import apps
 from django.contrib.auth.models import Permission
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.messages import constants as message_levels
@@ -1335,6 +1336,28 @@ class SourceCheckUrlProgressViewTestCase(ViewWithPermissionsTestCase):
 
 
 class SourceAutocompleteViewTestCase(ViewWithPermissionsTestCase):
+    def test_url_source_priority_and_labels_follow_the_installed_handler(self):
+        self.client.force_login(self.member)
+        flyer = Source.objects.create(
+            owner=self.member,
+            type="waste_flyer",
+            title="Flyer lookup",
+            url="https://example.org/flyer",
+            publication_status="published",
+        )
+        report = Source.objects.create(
+            owner=self.member, title="Report lookup", publication_status="published"
+        )
+
+        def labels():
+            response = self.client.get(reverse("source-autocomplete"), {"q": "lookup"})
+            return [result["text"] for result in response.json()["results"]]
+
+        self.assertEqual(labels(), [report.title, flyer.url])
+        config = apps.get_app_config("waste_collection")
+        with patch.object(config, "url_source_types", (), create=True):
+            self.assertEqual(labels(), [flyer.title, report.title])
+
     def test_owner_review_source_is_returned_when_many_author_join_duplicates_exist(
         self,
     ):

@@ -5,8 +5,9 @@ from django.test import TestCase
 
 from distributions.models import TemporalDistribution, Timestep
 from inventories import evaluator
-from inventories.models import Scenario
-from maps.models import Catchment, Region
+from inventories.algorithms import InventoryAlgorithmsBase
+from inventories.models import InventoryAlgorithm, Scenario
+from maps.models import Catchment, GeoDataset, Region
 from materials.models import Material, MaterialComponent, SampleSeries
 from sources.greenhouses.inventory.algorithms import InventoryAlgorithms
 from sources.greenhouses.models import (
@@ -84,6 +85,50 @@ class NantesGreenhouseProductionTestCase(TestCase):
             high_wire={"value": 2},
             above_ground={"value": 2},
         )
+
+    def test_saved_point_yield_uses_the_greenhouse_provider(self):
+        self._greenhouse(2)
+        self._greenhouse(3)
+        algorithm = InventoryAlgorithm.objects.create(
+            name="Nantes point yield",
+            source_module="inventories.algorithms",
+            function_name="nantes_greenhouse_yield",
+            geodataset=GeoDataset.objects.create(
+                name="Nantes", region=self.region, model_name="NantesGreenhouses"
+            ),
+        )
+        self.assertFalse(hasattr(InventoryAlgorithmsBase, algorithm.function_name))
+        self.assertEqual(algorithm.module_path, InventoryAlgorithms.__module__)
+        self.assertEqual(
+            InventoryAlgorithm.from_task_reference(algorithm.task_reference), algorithm
+        )
+        result = algorithm.execute(
+            catchment_id=self.catchment.pk,
+            source_model=NantesGreenhouses,
+            point_yield={"value": 25, "standard_deviation": 2},
+            seasonal_distribution=self.timestep.distribution_id,
+            **{"materialcomponent-list": ["Dry matter", "Water"]},
+        )
+        self.assertEqual(
+            result["aggregated_values"],
+            [
+                {"name": "Count", "value": 2, "unit": ""},
+                {"name": "Total production", "value": 50, "unit": "kg"},
+            ],
+        )
+        self.assertEqual(
+            result["aggregated_distributions"],
+            [
+                {
+                    "name": component,
+                    "type": "seasonal",
+                    "distribution": self.timestep.distribution_id,
+                }
+                for component in ("Dry matter", "Water")
+            ],
+        )
+        self.assertEqual(len(result["features"]), 2)
+        self.assertEqual(result["features"][0]["point_yield_standard_deviation"], 2)
 
     def test_group_with_null_surface_counts_as_zero_area(self):
         """surface_ha is nullable; Sum over all-NULL rows returns None and must

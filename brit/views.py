@@ -1,20 +1,15 @@
 import time
-from pathlib import Path
 
 from django.core.cache import cache
-from django.http import FileResponse, HttpResponse
+from django.http import HttpResponse
 from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.decorators.clickjacking import xframe_options_exempt
 from django.views.generic import TemplateView
 
-from brit.featured import (
-    BRIT_EU_ECN_FACTSHEETS,
-    BRIT_EU_MAP_LINKS,
-    ECN_BRIT_EU_URL,
-    ECN_FACTSHEETS_URL,
-    FEATURED_DESTINATIONS,
-)
+from brit.featured import get_featured_destinations
+from brit.navigation import get_module_links
+from utils.apps import app_contributions
 from utils.views import BreadcrumbContextMixin
 
 
@@ -24,22 +19,10 @@ class HomeView(TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["featured_destinations"] = FEATURED_DESTINATIONS
-        return context
-
-
-class BritEUResultsView(BreadcrumbContextMixin, TemplateView):
-    template_name = "brit_eu_results.html"
-    breadcrumb_page_title = "BRIT-EU results"
-
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context["brit_eu_map_links"] = BRIT_EU_MAP_LINKS
-        context["brit_eu_ecn_factsheets"] = BRIT_EU_ECN_FACTSHEETS
-        context["ecn_brit_eu_url"] = ECN_BRIT_EU_URL
-        context["ecn_factsheets_url"] = ECN_FACTSHEETS_URL
-        context["brit_eu_feature"] = next(
-            feature for feature in FEATURED_DESTINATIONS if feature["slug"] == "brit-eu"
+        context["featured_destinations"] = get_featured_destinations()
+        context["module_cards"] = sorted(
+            get_module_links(self.request.user),
+            key=lambda link: link.card_order or link.order,
         )
         return context
 
@@ -53,20 +36,10 @@ class LearningView(BreadcrumbContextMixin, TemplateView):
     template_name = "learning.html"
     breadcrumb_page_title = "Learning"
 
-
-class RAnalysisView(BreadcrumbContextMixin, TemplateView):
-    template_name = "r_analysis.html"
-    breadcrumb_page_title = "R Analysis"
-
-
-def download_r_analysis_client(request):
-    client = Path(__file__).resolve().parent / "static/rscripts/BRIT_Datenanalyse.R"
-    return FileResponse(
-        client.open("rb"),
-        as_attachment=True,
-        filename="BRIT_Datenanalyse.R",
-        content_type="text/plain; charset=utf-8",
-    )
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["biocycle_links"] = app_contributions("biocycle_links")
+        return context
 
 
 class PrivacyPolicyView(BreadcrumbContextMixin, TemplateView):

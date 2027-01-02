@@ -110,16 +110,19 @@ class SourceDomainHubRoutingTestCase(SimpleTestCase):
     def test_registry_exposes_plugin_declared_legacy_redirect_mounts(self):
         redirects = get_source_domain_legacy_redirects()
 
-        self.assertEqual(len(redirects), 3)
+        self.assertEqual(len(redirects), 2)
         self.assertEqual(redirects[0].mount_path, "case_studies/hamburg/")
         self.assertEqual(redirects[0].urlconf, "sources.roadside_trees.legacy_urls")
         self.assertEqual(redirects[1].mount_path, "case_studies/hamburg/")
         self.assertEqual(redirects[1].urlconf, "sources.urban_green_spaces.legacy_urls")
-        self.assertEqual(redirects[2].mount_path, "waste_collection/api/waste-atlas/")
+
+    def test_waste_atlas_owns_its_public_and_legacy_routes(self):
         self.assertEqual(
-            redirects[2].urlconf,
-            "sources.waste_collection.waste_atlas.legacy_urls",
+            reverse("waste-atlas-overview"), "/waste_collection/waste-atlas/map/"
         )
+        response = self.client.get("/waste_collection/api/waste-atlas/map/?year=2022")
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response.url, "/waste_collection/waste-atlas/map/?year=2022")
 
     def test_registry_exposes_plugin_declared_map_mounts(self):
         map_mounts = get_source_domain_map_mounts()
@@ -301,6 +304,9 @@ class UrbanGreenSpacesPluginIntegrationTestCase(SimpleTestCase):
 
         self.assertEqual(response.status_code, 301)
         self.assertEqual(response["Location"], "/maps/hamburg/green_areas/map/")
+        destination = legacy_redirect_response(response["Location"])
+        self.assertEqual(destination.status_code, 301)
+        self.assertEqual(destination["Location"], reverse("maps-explorer"))
 
 
 class GreenhousesPluginIntegrationTestCase(SimpleTestCase):

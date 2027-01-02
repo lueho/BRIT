@@ -6,6 +6,7 @@ from sources.contracts import (
 
 plugin = SourceDomainPlugin(
     slug="urban_green_spaces",
+    legacy_dataset_names=("HamburgGreenAreas",),
     verbose_name="Urban Green Spaces",
     app_config="sources.urban_green_spaces.apps.UrbanGreenSpacesConfig",
     urlconf="sources.urban_green_spaces.urls",

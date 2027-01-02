@@ -652,13 +652,15 @@ function removeExistingLayer(layer) {
 function initializeRenderers() {
     const paddedRenderer = L.canvas({ padding: 0.5 });
 
-    regionLayerStyle = mapConfig.regionLayerStyle;
+    // Only configured layers have a serialized style. Keep those objects live
+    // so map-specific code can update them after initialization.
+    regionLayerStyle = mapConfig.regionLayerStyle ?? {};
     regionLayerStyle.renderer = paddedRenderer;
 
-    catchmentLayerStyle = mapConfig.catchmentLayerStyle;
+    catchmentLayerStyle = mapConfig.catchmentLayerStyle ?? {};
     catchmentLayerStyle.renderer = paddedRenderer;
 
-    featuresLayerStyle = mapConfig.featuresLayerStyle;
+    featuresLayerStyle = mapConfig.featuresLayerStyle ?? {};
     featuresLayerStyle.renderer = paddedRenderer;
 }
 

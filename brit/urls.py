@@ -6,21 +6,15 @@ from django.urls import include, path
 from django.views.generic import RedirectView, TemplateView
 from rest_framework.authtoken.views import obtain_auth_token
 
-from sources.registry import (
-    get_source_domain_legacy_redirects,
-    get_source_domain_public_mounts,
-)
+from utils.apps import app_contributions
 
 from .sitemaps import DynamicViewSitemap, HomepageSitemap
 from .views import (
     AboutView,
-    BritEUResultsView,
     CacheTestView,
     HomeView,
     LearningView,
     PrivacyPolicyView,
-    RAnalysisView,
-    download_r_analysis_client,
     health_check,
 )
 
@@ -41,37 +35,10 @@ urlpatterns = [
     path("users/", include("users.urls")),
     path("about/", AboutView.as_view(), name="about"),
     path("learning/", LearningView.as_view(), name="learning"),
-    path("r-analysis/", RAnalysisView.as_view(), name="r-analysis"),
-    path(
-        "projects/brit-eu/",
-        BritEUResultsView.as_view(),
-        name="brit-eu-results",
-    ),
-    path(
-        "r-analysis/BRIT_Datenanalyse.R",
-        download_r_analysis_client,
-        name="r-analysis-client-download",
-    ),
-    path("distributions/", include("distributions.urls")),
-    path("maps/", include("maps.urls")),
-    path("population/", include("maps.population.urls")),
-    path("nuts/", include("maps.nuts_import.urls")),
-    path("lau/", include("maps.lau_import.urls")),
-    path("materials/", include("materials.urls")),
-    path("processes/", include("processes.urls")),
-    path("sources/", include("sources.urls")),
-    path("inventories/", include("inventories.urls")),
-    path("interfaces/simucf/", include("interfaces.simucf.urls")),
     *[
-        path(redirect.mount_path, include(redirect.urlconf))
-        for redirect in get_source_domain_legacy_redirects()
+        path(prefix, include(urlconf))
+        for prefix, urlconf in app_contributions("brit_url_mounts")
     ],
-    *[
-        path(public_mount.mount_path, include(public_mount.urlconf))
-        for public_mount in get_source_domain_public_mounts()
-    ],
-    path("closecycle/", include("case_studies.closecycle.urls")),
-    path("bibliography/", include("bibliography.urls")),
     path("cookies/", include("cookie_consent.urls")),
     path("privacy_policy/", PrivacyPolicyView.as_view(), name="privacypolicy"),
     path("api-token-auth/", obtain_auth_token, name="api-token-auth"),

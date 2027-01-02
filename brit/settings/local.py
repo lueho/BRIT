@@ -40,7 +40,7 @@ if not TESTING:
 INTERNAL_IPS = ALLOWED_HOSTS
 
 DATABASES["default"] = {
-    "ENGINE": "django.contrib.gis.db.backends.postgis",
+    "ENGINE": POSTGRES_ENGINE,
     "NAME": os.environ.get("POSTGRES_DB"),
     "USER": os.environ.get("POSTGRES_USER"),
     "PASSWORD": os.environ.get("POSTGRES_PASSWORD"),

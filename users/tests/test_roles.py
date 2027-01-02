@@ -8,7 +8,7 @@ from django.test import TestCase
 
 from bibliography.models import Source, SourceAuthor
 from sources.waste_collection.models import Collection
-from users.roles import MANAGED_ROLES, ROLE_ADMINISTRATORS, ROLE_ANALYSIS_API
+from users.roles import MANAGED_ROLES, ROLE_ADMINISTRATORS
 from utils.object_management.models import ReviewAction
 
 
@@ -69,12 +69,23 @@ class SyncRolesProvisioningTests(TestCase):
         self.assertIn(("bibliography", "view_source"), registered)
         self.assertIn(("materials", "view_sample"), registered)
 
+    def test_librarians_manage_only_the_bibliography_catalogue(self):
+        run_sync("--apply")
+        self.assertEqual(
+            group_permissions("librarians"),
+            {
+                ("bibliography", f"{action}_{model}")
+                for model in ("author", "licence", "source")
+                for action in ("add", "change", "delete", "view")
+            },
+        )
+
     def test_apply_provisions_analysis_api_capability(self):
         run_sync("--apply")
-        analysis_api = group_permissions(ROLE_ANALYSIS_API)
+        analysis_api = group_permissions("analysis_api")
         self.assertEqual(analysis_api, {("waste_collection", "access_analysis_api")})
         member = User.objects.create_user(username="analyst")
-        member.groups.add(Group.objects.get(name=ROLE_ANALYSIS_API))
+        member.groups.add(Group.objects.get(name="analysis_api"))
         member = User.objects.get(pk=member.pk)
         self.assertTrue(member.has_perm("waste_collection.access_analysis_api"))
 
@@ -206,6 +217,27 @@ class SyncRolesTests(TestCase):
         run_sync("--apply")
         registered = Group.objects.get(name="registered")
         self.assertIn(extra, registered.permissions.all())
+
+    def test_disabled_app_grants_are_outside_reconciliation(self):
+        # A database can retain permission rows while an optional app is disabled.
+        content_type = ContentType.objects.create(app_label="disabled", model="record")
+        registered = Group.objects.get(name="registered")
+        moderators = Group.objects.get(name="moderators")
+        change = Permission.objects.create(
+            content_type=content_type, codename="change_record", name="Change record"
+        )
+        moderate = Permission.objects.create(
+            content_type=content_type,
+            codename="can_moderate_record",
+            name="Moderate record",
+        )
+        registered.permissions.add(change)
+        moderators.permissions.add(moderate)
+
+        self.assertIn("no drift", run_sync("--check"))
+        run_sync("--apply")
+        self.assertIn(change, registered.permissions.all())
+        self.assertIn(moderate, moderators.permissions.all())
 
     def test_check_detects_drift_without_writes(self):
         registered = Group.objects.get(name="registered")

@@ -7,6 +7,7 @@ from sources.contracts import (
 
 plugin = SourceDomainPlugin(
     slug="roadside_trees",
+    geojson_cache_option=("trees", "Roadside Trees"),
     verbose_name="Roadside Trees",
     app_config="sources.roadside_trees.apps.RoadsideTreesConfig",
     urlconf="sources.roadside_trees.urls",

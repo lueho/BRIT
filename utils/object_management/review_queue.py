@@ -154,7 +154,14 @@ class ReviewItemCollector:
     def _priority_models() -> list[type[UserCreatedObject]]:
         """Return configured priority models that always sort first."""
         models = []
-        for model_path in getattr(settings, "REVIEW_DASHBOARD_PRIORITY_MODELS", []):
+        model_paths = getattr(settings, "REVIEW_DASHBOARD_PRIORITY_MODELS", None)
+        if model_paths is None:
+            model_paths = (
+                f"{config.label}.{model_name}"
+                for config in apps.get_app_configs()
+                for model_name in getattr(config, "review_priority_models", ())
+            )
+        for model_path in model_paths:
             try:
                 app_label, model_name = model_path.split(".")
                 models.append(apps.get_model(app_label, model_name))
@@ -397,15 +404,9 @@ class ReviewItemCollector:
     def _select_related_fields(model_class: type[UserCreatedObject]) -> list[str]:
         """Return common foreign keys that are safe to select_related."""
         select_fields = ["owner", "approved_by"]
-        for field_name in (
-            "property",
-            "unit",
-            "material",
-            "sample",
-            "catchment",
-            "waste_category",
-            "collection_system",
-        ):
+        config = model_class._meta.app_config
+        related = getattr(config, "review_related_fields", ())
+        for field_name in ("property", "unit", *related):
             try:
                 field = model_class._meta.get_field(field_name)
             except FieldDoesNotExist:

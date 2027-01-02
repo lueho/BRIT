@@ -5,7 +5,7 @@ urlpatterns = [
     path(
         "green_areas/map/",
         RedirectView.as_view(
-            url="/maps/hamburg/green_areas/map/",
+            pattern_name="HamburgGreenAreas",
             permanent=True,
             query_string=True,
         ),

@@ -17,6 +17,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
 from django.db import connection
 from django.middleware.common import CommonMiddleware
+from django.templatetags.static import static
 from django.test import RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -340,7 +341,16 @@ class GeoDataSetRepresentationViewsTestCase(ViewWithPermissionsTestCase):
         )
         cls.dataset.sources.add(cls.source)
 
+    def test_public_gallery_uses_the_bundled_default_preview(self):
+        response = self.client.get(
+            reverse("geodataset-gallery"), {"scope": "published"}
+        )
+        self.assertContains(response, static("img/generic_map.png"))
+        self.assertNotContains(response, self.dataset.preview.url)
+
     def test_public_gallery_renders_preview_cards(self):
+        self.dataset.preview = "maps_geodataset/trees.png"
+        self.dataset.save(update_fields=["preview"])
         response = self.client.get(
             reverse("geodataset-gallery"), {"scope": "published"}
         )

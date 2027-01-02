@@ -27,11 +27,6 @@ from .registry import (
 
 logger = logging.getLogger(__name__)
 
-_PROPERTY_CHILD_LABEL = {
-    ("materials", "sample"): "materials.materialpropertyvalue",
-    ("waste_collection", "collection"): "waste_collection.collectionpropertyvalue",
-}
-
 OBJECT_ACTION_MAP = {
     "retrieve": "read",
     "update": "edit",
@@ -287,11 +282,10 @@ def _can_add_property(user, obj, caps):
     independent evidence children apply the attachment rule (own add
     capability + parent read + published parent or parent edit).
     """
-    meta = type(obj)._meta
-    child_label = _PROPERTY_CHILD_LABEL.get((meta.app_label, meta.model_name))
-    if child_label is None:
+    policy = model_policy(type(obj))
+    if policy is None or policy.property_model is None:
         return caps["edit"].allowed
-    child_model = apps.get_model(child_label)
+    child_model = apps.get_model(obj._meta.app_label, policy.property_model)
     if child_model is None or model_policy(child_model) is None:
         return False
     return decide(user, "create", child_model, parent=obj).allowed

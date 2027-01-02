@@ -2,7 +2,9 @@
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
-from django.db import IntegrityError
+from django.db import IntegrityError, connection
+from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.recorder import MigrationRecorder
 from django.test import TestCase
 
 from case_studies.closecycle.models import (
@@ -162,6 +164,24 @@ class ShowcaseConnectionsTestCase(TestCase):
             showcase=self.showcase,
         )
         self.assertEqual([scenario], list(self.showcase.scenarios.all()))
+
+    def test_legacy_scenario_assignment_is_adopted_without_recreating_the_field(self):
+        scenario = Scenario.objects.create(
+            name="Existing scenario", showcase=self.showcase
+        )
+        # Simulate an installation where the field was created by Inventories.
+        recorder = MigrationRecorder(connection)
+        original = ("inventories", "0010_scenario_showcase")
+        self.assertIn(original, recorder.applied_migrations())
+        recorder.record_unapplied("closecycle", "0009_scenario_showcase")
+        executor = MigrationExecutor(connection)
+        executor.loader.check_consistent_history(connection)
+        graph = executor.loader.graph
+        self.assertFalse(executor.migration_plan(graph.leaf_nodes()))
+        inventories_plan = graph.forwards_plan(*graph.leaf_nodes("inventories"))
+        self.assertNotIn("closecycle", {app for app, _ in inventories_plan})
+        scenario.refresh_from_db()
+        self.assertEqual(scenario.showcase_id, self.showcase.pk)
 
     def test_scenario_survives_showcase_deletion(self):
         scenario = Scenario.objects.create(

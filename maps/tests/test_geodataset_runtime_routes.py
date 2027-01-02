@@ -84,6 +84,36 @@ class GeoDataSetRuntimeRouteTestCase(TestCase):
         self.assertContains(response, self.dataset.get_map_url())
         self.assertContains(response, 'aria-label="View toggle"')
 
+    def test_disabled_provider_keeps_dataset_metadata_without_runtime_links(self):
+        runtime = self.dataset.runtime_configuration
+        runtime.runtime_model_name = "DisabledProvider"
+        runtime.save(update_fields=["runtime_model_name"])
+        for url in (
+            self.dataset.get_absolute_url(),
+            reverse("geodataset-gallery"),
+            reverse("geodataset-list"),
+        ):
+            with self.subTest(url=url):
+                response = self.client.get(url, {"scope": "published"})
+                self.assertContains(response, self.dataset.name)
+                self.assertNotContains(response, self.dataset.get_map_url())
+                self.assertNotContains(
+                    response, reverse("geodataset-table", args=[self.dataset.pk])
+                )
+
+    def test_saved_runtime_urls_return_404_when_provider_is_disabled(self):
+        self.dataset.runtime_configuration.delete()
+        self.dataset.model_name = "DisabledProvider"
+        self.dataset.save(update_fields=["model_name"])
+        for name in (
+            "geodataset-map",
+            "geodataset-table",
+            "geodataset-features-geojson",
+        ):
+            with self.subTest(name=name):
+                response = self.client.get(reverse(name, args=[self.dataset.pk]))
+                self.assertEqual(response.status_code, 404)
+
     def test_dataset_detail_shows_attribution_without_a_description(self):
         self.dataset.description = ""
         self.dataset.display_attribution = "Survey office, data modified"

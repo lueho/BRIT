@@ -17,6 +17,52 @@ class EnvironmentSettingsTests(SimpleTestCase):
             f"import brit.settings.settings as s; {assertions}", env=env
         )
 
+    def test_source_selection_validates_names_and_preserves_installation_order(self):
+        completed = self.run_settings_assertions(
+            {
+                "BRIT_CORE_ONLY": "0",
+                "BRIT_SOURCE_DOMAINS": "greenhouses, roadside_trees,greenhouses",
+            },
+            "assert s.BRIT_SOURCE_DOMAINS == ('roadside_trees', 'greenhouses')",
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
+        invalid = self.run_settings_assertions(
+            {"BRIT_CORE_ONLY": "0", "BRIT_SOURCE_DOMAINS": "trees"},
+            "",
+        )
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("Unknown BRIT_SOURCE_DOMAINS: trees", invalid.stderr)
+
+    def test_core_takes_precedence_over_selected_domains(self):
+        completed = self.run_settings_assertions(
+            {
+                "BRIT_CORE_ONLY": "true",
+                "BRIT_SOURCE_DOMAINS": "waste_collection",
+                "BRIT_PRODUCTS": "waste_atlas",
+            },
+            "assert s.BRIT_SOURCE_DOMAINS == s.BRIT_PRODUCTS == (); assert not s.DOMAIN_APPS; "
+            "assert s.POSTGRES_ENGINE == 'django.db.backends.postgresql'",
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def test_selected_products_require_their_source_domain(self):
+        env = {"BRIT_CORE_ONLY": "0", "BRIT_SOURCE_DOMAINS": "greenhouses"}
+        for name in ("waste_atlas", "unknown"):
+            with self.subTest(name=name):
+                result = self.run_settings_assertions(
+                    {**env, "BRIT_PRODUCTS": name}, ""
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"BRIT_PRODUCTS: {name}", result.stderr)
+        result = self.run_settings_assertions(
+            {**env, "BRIT_PRODUCTS": " simucf, simucf"},
+            "assert s.BRIT_PRODUCTS == ('simucf',); "
+            "assert 'interfaces.simucf' in s.INSTALLED_APPS; "
+            "assert 'case_studies.closecycle' not in s.INSTALLED_APPS",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_false_email_ssl_and_missing_admins_are_typed_safely(self):
         completed = self.run_settings_assertions(
             {"EMAIL_USE_SSL": "false", "ADMIN_NAME": None, "ADMIN_EMAIL": None},

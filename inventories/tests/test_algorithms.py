@@ -82,6 +82,21 @@ class CountBasedProductionModelBackendTestCase(GenericAlgorithmBase):
             geom=Point(5, 5, srid=4326), culture_1="Tomato"
         )
 
+    def test_average_point_yield_clips_features_and_converts_to_megagrams(self):
+        result = InventoryAlgorithms.avg_point_yield(
+            source_model=NantesGreenhouses,
+            catchment_id=self.catchment.pk,
+            point_yield={"value": 25000, "standard_deviation": 2},
+            yield_unit="g",
+        )
+        production = aggregated_value(result, "Total production")
+        self.assertAlmostEqual(production["value"], 0.05)
+        self.assertEqual(production["unit"], "Mg/a")
+        self.assertEqual(aggregated_value(result, "Count")["value"], 2)
+        self.assertEqual(result["aggregated_distributions"], [])
+        self.assertEqual(len(result["features"]), 2)
+        self.assertEqual(result["features"][0]["point_yield_average"], 25000)
+
     def test_counts_features_and_applies_factor_chain(self):
         result = InventoryAlgorithms.count_based_production(
             **self.base_kwargs(self.dataset),

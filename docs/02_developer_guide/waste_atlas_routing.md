@@ -11,12 +11,11 @@ The Waste Atlas is a sub-package of `waste_collection` with its own mount:
 | Data API (GeoJSON and per-theme JSON) | `/waste_collection/waste-atlas/api/...` |
 | Citable permalink | `/waste_collection/waste-atlas/p/<map_set>/<theme>/<year>/` |
 
-The former `/waste_collection/api/waste-atlas/...` paths redirect permanently
-(301, query string kept): `map/...` to the new map pages, everything else to the
-new API prefix. They are declared through the `legacy_redirects` mechanism of
-the `waste_collection` source-domain plugin
-(`sources/waste_collection/waste_atlas/legacy_urls.py`). Published links and
-third-party iframe embeds keep working through it.
+`WasteAtlasConfig.brit_url_mounts` registers both the public routes and the
+redirects in `sources/waste_collection/waste_atlas/legacy_urls.py` when the
+`waste_atlas` product is installed. Old `/waste_collection/api/waste-atlas/...`
+links redirect permanently (301) and keep the query string. The `map/...`
+suffix leads to the map pages and other suffixes lead to the API.
 
 Stored map configurations (`WasteAtlasMapConfiguration.configuration`) contain
 API URLs; migration `0027` rewrites them to the new prefix.

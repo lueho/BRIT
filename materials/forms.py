@@ -19,6 +19,7 @@ from django_tomselect.forms import (
     TomSelectModelMultipleChoiceField,
 )
 
+from bibliography.forms import SourcesFieldMixin
 from bibliography.models import Author, Source
 from distributions.models import TemporalDistribution
 from maps.models import Location, Region
@@ -31,7 +32,6 @@ from utils.forms import (
     QuerysetTomSelectModelMultipleChoiceField,
     SimpleForm,
     SimpleModelForm,
-    SourcesFieldMixin,
     UserCreatedObjectFormMixin,
     WorkspaceReferenceScopeMixin,
     WorkspaceSectionFormSet,

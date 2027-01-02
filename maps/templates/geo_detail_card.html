@@ -14,7 +14,7 @@
 
 {% block javascript %}
     {{ block.super }}
-    <script src="{% static 'js/maps.min.js' %}"></script>
+    {% include "maps/includes/map_scripts.html" %}
     {{ map_config|json_script:"mapConfig" }}
     <script type="text/javascript" nonce="{{ csp_nonce }}">
         const mapConfig = JSON.parse(document.getElementById("mapConfig").textContent);

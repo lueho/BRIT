@@ -39,6 +39,7 @@ from utils.object_management.views import (
 )
 from utils.views import BreadcrumbContextMixin, LetterIndexMixin
 
+from .apps import get_url_source_types
 from .filters import AuthorFilterSet, LicenceListFilter, SourceFilter
 from .forms import (
     AuthorModalModelForm,
@@ -641,7 +642,7 @@ class SourceAutocompleteView(UserCreatedObjectAutocompleteView):
         qs = qs.annotate(
             has_authors=Exists(has_authors_subquery),
             type_priority=Case(
-                When(type="waste_flyer", then=1),
+                When(type__in=get_url_source_types(), then=1),
                 default=0,
                 output_field=IntegerField(),
             ),
@@ -670,12 +671,13 @@ class SourceAutocompleteView(UserCreatedObjectAutocompleteView):
         for sa in author_qs:
             authors_by_source.setdefault(sa.source_id, []).append(sa.author)
 
+        url_types = get_url_source_types()
         for result in results:
-            source_type = result.get("type", "misc")
-
-            if source_type == "waste_flyer":
-                url = result.get("url", "")
-                formatted_name = url if url else f"WasteFlyer #{result['id']}"
+            url_type = url_types.get(result.get("type"))
+            if url_type:
+                formatted_name = (
+                    result.get("url") or f"{url_type.label} #{result['id']}"
+                )
             else:
                 title = result.get("title", "").strip()
                 authors = authors_by_source.get(result["id"], [])

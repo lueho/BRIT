@@ -2,7 +2,7 @@
 
 // Load 'lib/turf-inside/inside.min.js' script before this
 // Load 'js/maps.js' script before this
-// format_utils.js and map_feature_utils.js are loaded by the base template
+// The shared map template loads map_feature_utils.js before maps.js.
 
 // Element ids rendered by the template. Centralised here so markup changes
 // only need to touch one place.

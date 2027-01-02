@@ -88,7 +88,7 @@
 {% endblock learning_content %}
 {% block javascript %}
   {{ block.super }}
-  <script src="{% static 'js/maps.min.js' %}"></script>
+  {% include "maps/includes/map_scripts.html" %}
   <script src="{% static 'js/streaming-geojson.min.js' %}"></script>
   {{ map_config|json_script:"mapConfig" }}
   <script type="text/javascript" nonce="{{ csp_nonce }}">

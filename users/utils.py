@@ -43,7 +43,7 @@ def ensure_initial_data(stdout=None):
 
     if stdout:
         print(
-            f"Ensured groups 'registered', 'analysis_api', and superuser "
+            f"Ensured groups {', '.join(MANAGED_ROLES)} and superuser "
             f"'{admin_username}' exist.",
             file=stdout,
         )

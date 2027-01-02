@@ -44,6 +44,7 @@ from maps.serializers import (
     NutsRegionSummarySerializer,
     RegionGeoFeatureModelSerializer,
 )
+from utils.apps import app_contributions
 from utils.forms import TomSelectFormsetHelper
 from utils.object_management.permissions import filter_queryset_for_user
 from utils.object_management.policy import decide, is_admin
@@ -445,6 +446,7 @@ class MapsExplorerView(BreadcrumbContextMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         published = {"publication_status": "published"}
         context["dataset_count"] = GeoDataset.objects.filter(**published).count()
+        context["map_explorer_cards"] = app_contributions("map_explorer_cards")
         context["region_count"] = Region.objects.filter(**published).count()
         context["catchment_count"] = Catchment.objects.filter(**published).count()
         context["location_count"] = Location.objects.filter(**published).count()
@@ -618,7 +620,10 @@ class GeoDataSetRuntimePermissionMixin:
 
     def get_runtime_adapter(self):
         if self._runtime_adapter is None:
-            self._runtime_adapter = get_dataset_runtime_adapter(self.get_dataset())
+            dataset = self.get_dataset()
+            if not dataset.has_runtime:
+                raise Http404("Dataset features are unavailable.")
+            self._runtime_adapter = get_dataset_runtime_adapter(dataset)
         return self._runtime_adapter
 
     def get_dataset(self):
@@ -1443,6 +1448,7 @@ class CatchmentUpdateView(UserCreatedObjectUpdateView):
 
 class CatchmentModalDeleteView(UserCreatedObjectModalDeleteView):
     model = Catchment
+    include_scope_in_redirect = True
 
 
 # ----------- Catchment utilities---------------------------------------------------------------------------------------

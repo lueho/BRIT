@@ -47,6 +47,8 @@ class SourceDomainPlugin:
     public_mount: SourceDomainPublicMount | None = None
     sitemap_items: tuple[str, ...] = ()
     geojson_cache_warmer: str | None = None
+    geojson_cache_option: tuple[str, str] | None = None
+    legacy_dataset_names: tuple[str, ...] = ()
     dataset_runtime_compatibilities: tuple[
         SourceDomainDatasetRuntimeCompatibility, ...
     ] = ()

@@ -20,17 +20,13 @@ class NumericMeasurementMixin:
     measurement_value_field = "average"
     measurement_standard_deviation_field = "standard_deviation"
     measurement_unit_field = "unit"
+    measurement_decimal_places = None
 
-    @staticmethod
-    def _should_round_to_one_decimal(property_name):
-        normalized = (property_name or "").strip().lower()
-        return normalized.startswith(
-            (
-                "connection rate",
-                "specific waste collected",
-                "total waste collected",
-            )
-        )
+    def _display_value(self, value):
+        if value is None:
+            return None
+        places = self.measurement_decimal_places
+        return value if places is None else round(value, places)
 
     def get_measurement_property(self):
         return getattr(self, self.measurement_property_field, None)
@@ -66,21 +62,11 @@ class NumericMeasurementMixin:
 
     @builtin_property
     def display_average(self):
-        average = self.get_measurement_value()
-        if average is None:
-            return None
-        if self._should_round_to_one_decimal(self.measurement_name):
-            return round(average, 1)
-        return average
+        return self._display_value(self.get_measurement_value())
 
     @builtin_property
     def display_standard_deviation(self):
-        standard_deviation = self.get_measurement_standard_deviation()
-        if standard_deviation is None:
-            return None
-        if self._should_round_to_one_decimal(self.measurement_name):
-            return round(standard_deviation, 1)
-        return standard_deviation
+        return self._display_value(self.get_measurement_standard_deviation())
 
 
 class PropertyBase(NamedUserCreatedObject):

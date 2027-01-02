@@ -3,12 +3,57 @@ from importlib import import_module
 
 from django.apps import AppConfig
 
+from bibliography.apps import UrlSourceType
+from utils.object_management.registry import reviewable
+
 logger = logging.getLogger(__name__)
 
 
 class WasteCollectionConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
     name = "sources.waste_collection"
+    biocycle_links = (("collection-list", "Household Waste Collection"),)
+    url_source_types = (
+        UrlSourceType(
+            value="waste_flyer",
+            label="WasteFlyer",
+            check_task="check_wasteflyer_url",
+        ),
+    )
+    review_priority_models = (
+        "collection",
+        "collectionpropertyvalue",
+        "aggregatedcollectionpropertyvalue",
+    )
+    review_related_fields = ("catchment", "waste_category", "collection_system")
+    navigation_section = "sources"
+    privileged_role_permissions = {
+        "analysis_api": (("collection", "access_analysis_api"),),
+    }
+    object_policies = {
+        "aggregatedcollectionpropertyvalue": reviewable(
+            parent_path="collections",
+            published_attachment="read",
+            generated=("is_derived", "derived_from"),
+        ),
+        "binconfiguration": reviewable(),
+        "collection": reviewable(property_model="collectionpropertyvalue"),
+        "collectioncatchment": reviewable(),
+        "collectioncountoptions": reviewable(),
+        "collectionfrequency": reviewable(),
+        "collectionpropertyvalue": reviewable(
+            parent_path="collection",
+            published_attachment="read",
+            generated=("is_derived", "derived_from"),
+        ),
+        "collectionseason": reviewable(),
+        "collectionsystem": reviewable(),
+        "collector": reviewable(),
+        "feesystem": reviewable(),
+        "wastecategory": reviewable(),
+        "wastecomponent": reviewable(),
+        "wasteflyer": reviewable(check_url=True),
+    }
     verbose_name = "Sources / Waste Collection"
 
     def ready(self):

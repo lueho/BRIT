@@ -4,6 +4,7 @@ from django.utils import timezone
 from distributions.models import Period, TemporalDistribution, Timestep
 from materials.models import MaterialCategory
 from utils.object_management.models import get_default_owner
+from utils.properties.models import Property, Unit
 
 from .models import (
     BinConfiguration,
@@ -12,11 +13,23 @@ from .models import (
     CollectionSeason,
 )
 
-INITIALIZATION_DEPENDENCIES = ["distributions", "materials"]
+INITIALIZATION_DEPENDENCIES = ["distributions", "materials", "properties"]
 
 
 def ensure_initial_data(stdout=None):
     owner = get_default_owner()
+
+    if not Property.objects.filter(
+        owner=owner, name="number of collection points"
+    ).exists():
+        point_property = Property.objects.create(
+            owner=owner,
+            name="number of collection points",
+            publication_status="published",
+            approved_at=timezone.now(),
+            approved_by=owner,
+        )
+        point_property.allowed_units.add(Unit.objects.get(owner=owner, name="No unit"))
 
     MaterialCategory.objects.get_or_create(
         owner=owner,

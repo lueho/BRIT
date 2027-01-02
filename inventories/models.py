@@ -1,5 +1,3 @@
-import importlib
-import pkgutil
 import uuid
 from contextlib import contextmanager
 
@@ -15,7 +13,6 @@ from django.db.models.signals import post_delete, post_save, pre_delete, pre_sav
 from django.dispatch import receiver
 from django.urls import reverse
 
-import sources
 from bibliography.models import Source
 from distributions.models import TemporalDistribution, Timestep
 from maps.models import Catchment, GeoDataset, Region
@@ -50,6 +47,12 @@ from .evaluator import (
 )
 from .evaluator import evaluate as evaluate_stream_spec
 from .exceptions import BlockedRunningScenario
+from .providers import (
+    find_provider,
+    import_provider,
+    install_scenario_links,
+    installed_providers,
+)
 from .results import Layer as Layer
 from .results import ResultFeature as ResultFeature
 from .results import ResultValue as ResultValue
@@ -63,13 +66,6 @@ class InventoryAlgorithm(models.Model):
     database. This model is for configuration by admins and must not be available to users. Customization by users can
     be done in InventoryAlgorithmParameter and InventoryAlgorithmParameterValue.
     """
-
-    SOURCE_MODULE_PATH_ALIASES = {
-        "flexibi_hamburg": "sources.roadside_trees.inventory.algorithms",
-    }
-    SOURCE_MODULE_PATH_ALIASES_REVERSED = {
-        "sources.roadside_trees.inventory.algorithms": "flexibi_hamburg",
-    }
 
     name = models.CharField(max_length=56)
     source_module = models.CharField(max_length=255, null=True)
@@ -88,92 +84,73 @@ class InventoryAlgorithm(models.Model):
 
     @staticmethod
     def normalize_source_module(source_module):
-        if source_module in InventoryAlgorithm.SOURCE_MODULE_PATH_ALIASES_REVERSED:
-            return InventoryAlgorithm.SOURCE_MODULE_PATH_ALIASES_REVERSED[source_module]
-        if source_module.startswith("case_studies.") and source_module.endswith(
-            ".algorithms"
-        ):
-            return source_module.removeprefix("case_studies.").removesuffix(
-                ".algorithms"
-            )
-        return source_module
+        provider = find_provider(source_module)
+        return (provider.alias or provider.module) if provider else source_module
 
     @staticmethod
-    def get_module_path(source_module):
-        source_module = InventoryAlgorithm.normalize_source_module(source_module)
-        if "." in source_module:
-            return source_module
-        return InventoryAlgorithm.SOURCE_MODULE_PATH_ALIASES.get(
-            source_module, source_module
-        )
+    def get_module_path(source_module, function_name=None):
+        provider = find_provider(source_module, function_name)
+        return provider.module if provider else source_module
 
     @staticmethod
-    def task_reference_lookup_candidates(source_module):
-        normalized_source_module = InventoryAlgorithm.normalize_source_module(
-            source_module
-        )
-        candidates = [source_module]
-        if normalized_source_module not in candidates:
-            candidates.append(normalized_source_module)
-        module_path = InventoryAlgorithm.get_module_path(normalized_source_module)
-        if module_path not in candidates:
-            candidates.append(module_path)
-        return candidates
+    def task_reference_lookup_candidates(source_module, function_name=None):
+        provider = find_provider(source_module, function_name)
+        if not provider:
+            return [source_module]
+        return list(dict.fromkeys([source_module, *provider.references(function_name)]))
 
     @staticmethod
     def available_modules():
-        core_modules = ["inventories.algorithms"]
-        legacy_modules = sorted(InventoryAlgorithm.SOURCE_MODULE_PATH_ALIASES)
-        source_modules = []
-        for module in pkgutil.iter_modules(sources.__path__):
-            if not module.ispkg:
-                continue
-            module_path = f"sources.{module.name}.inventory.algorithms"
-            try:
-                inventory_module = importlib.import_module(module_path)
-            except ModuleNotFoundError as exc:
-                if exc.name != module_path and not module_path.startswith(
-                    f"{exc.name}."
-                ):
-                    raise
-                continue
-            if hasattr(inventory_module, "InventoryAlgorithms"):
-                source_modules.append(module_path)
-
-        return core_modules + legacy_modules + sorted(source_modules)
+        providers = installed_providers()
+        aliases = sorted(p.alias for p in providers if p.alias)
+        modules = sorted(
+            p.module for p in providers if p.module != "inventories.algorithms"
+        )
+        return ["inventories.algorithms", *aliases, *modules]
 
     @staticmethod
     def available_functions(module_name):
-        module = importlib.import_module(
-            InventoryAlgorithm.get_module_path(module_name)
-        )
+        methods = import_provider(module_name).InventoryAlgorithms
         return [
-            alg
-            for alg in module.InventoryAlgorithms.__dict__
-            if not alg.startswith("__")
+            name
+            for name in dir(methods)
+            if not name.startswith("_") and callable(getattr(methods, name))
         ]
+
+    @classmethod
+    def selectable(cls):
+        """Keep saved algorithms, but only offer methods their providers can run."""
+        available = models.Q(pk__in=[])
+        for provider in installed_providers():
+            functions = cls.available_functions(provider.module)
+            available |= models.Q(
+                source_module__in=provider.references(), function_name__in=functions
+            )
+            # A saved method can belong to a different app than its old module.
+            for name, paths in provider.moved_functions.items():
+                if name in functions:
+                    available |= models.Q(source_module__in=paths, function_name=name)
+        return cls.objects.filter(available)
 
     @staticmethod
     def build_task_reference(source_module, function_name):
-        return f"{InventoryAlgorithm.get_module_path(source_module)}:{function_name}"
+        module = InventoryAlgorithm.get_module_path(source_module, function_name)
+        return f"{module}:{function_name}"
 
     @staticmethod
     def parse_task_reference(task_reference):
         module_path, function_name = task_reference.split(":", 1)
-        if module_path.startswith("case_studies.") and module_path.endswith(
-            ".algorithms"
-        ):
-            source_module = module_path.removeprefix("case_studies.").removesuffix(
-                ".algorithms"
-            )
-        else:
-            source_module = module_path
-        return source_module, function_name
+        provider = find_provider(module_path)
+        if provider and module_path in provider.legacy_paths:
+            module_path = provider.alias or provider.module
+        return module_path, function_name
 
     @classmethod
     def from_task_reference(cls, task_reference):
         source_module, function_name = cls.parse_task_reference(task_reference)
-        for candidate in cls.task_reference_lookup_candidates(source_module):
+        for candidate in cls.task_reference_lookup_candidates(
+            source_module, function_name
+        ):
             try:
                 return cls.objects.get(
                     source_module=candidate, function_name=function_name
@@ -186,14 +163,14 @@ class InventoryAlgorithm(models.Model):
 
     @property
     def module_path(self):
-        return self.get_module_path(self.source_module)
+        return self.get_module_path(self.source_module, self.function_name)
 
     @property
     def task_reference(self):
         return self.build_task_reference(self.source_module, self.function_name)
 
     def import_module(self):
-        return importlib.import_module(self.module_path)
+        return import_provider(self.source_module, self.function_name)
 
     def execute(self, **kwargs):
         module = self.import_module()
@@ -383,15 +360,6 @@ class Scenario(NamedUserCreatedObject):
     catchment = models.ForeignKey(
         Catchment, on_delete=models.CASCADE, null=True, related_name="scenarios"
     )  # TODO: make many-to-many?
-    showcase = models.ForeignKey(
-        "closecycle.Showcase",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="scenarios",
-        help_text="CLOSECYCLE showcase whose inventory this scenario "
-        "evaluates within its TBN region.",
-    )
 
     # TODO: Add duplicate functionality
 
@@ -455,9 +423,9 @@ class Scenario(NamedUserCreatedObject):
             feedstocks = Material.objects.filter(id=feedstock.id)
 
         return self.compatible_geodatasets().filter(
-            id__in=InventoryAlgorithm.objects.filter(feedstocks__in=feedstocks).values(
-                "geodataset"
-            )
+            id__in=InventoryAlgorithm.selectable()
+            .filter(feedstocks__in=feedstocks)
+            .values("geodataset")
         )
 
     def compatible_geodatasets(self, queryset=None):
@@ -532,7 +500,7 @@ class Scenario(NamedUserCreatedObject):
 
         geodatasets = self.compatible_geodatasets(geodatasets)
 
-        return InventoryAlgorithm.objects.filter(
+        return InventoryAlgorithm.selectable().filter(
             feedstocks__in=feedstocks, geodataset__in=geodatasets
         )
 
@@ -549,12 +517,12 @@ class Scenario(NamedUserCreatedObject):
         ):
             return InventoryAlgorithm.objects.none()
         else:
-            return InventoryAlgorithm.objects.filter(
+            return InventoryAlgorithm.selectable().filter(
                 feedstocks=feedstock, geodataset=geodataset
             )
 
     def default_inventory_algorithms(self):
-        return InventoryAlgorithm.objects.filter(
+        return InventoryAlgorithm.selectable().filter(
             geodataset__in=self.compatible_geodatasets(), default=True
         )
 
@@ -591,7 +559,8 @@ class Scenario(NamedUserCreatedObject):
         parameter values are given, the algorithm will be added with default values.
         """
 
-        if feedstock not in self.available_feedstocks():
+        available = self.available_inventory_algorithms(feedstock=feedstock)
+        if feedstock is None or not available.filter(pk=algorithm.pk).exists():
             raise FeedstockNotImplemented(feedstock)
 
         if custom_parameter_values:
@@ -821,6 +790,9 @@ class Scenario(NamedUserCreatedObject):
         return self.name
 
 
+Scenario.project_links = install_scenario_links(Scenario)
+
+
 class InventoryAmountShare(models.Model):
     """Seasonal production shares entered per scenario and feedstock.
 
@@ -891,7 +863,7 @@ def manage_scenario_status(sender, instance, created, **kwargs):
     """
     Whenever a new Scenario instance is created, this creates a ScenarioStatus instance for it.
     Edits of the region or catchment invalidate the results and set the status to CHANGED.
-    Metadata edits such as name, description, showcase or publication status keep the results.
+    Metadata edits such as name, description, project links or publication status keep the results.
     """
     if created:
         ScenarioStatus.objects.create(scenario=instance)

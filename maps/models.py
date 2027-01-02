@@ -30,12 +30,14 @@ from django.db.models import (
 from django.db.models.functions import Coalesce
 from django.db.models.signals import m2m_changed, post_delete, post_save, pre_save
 from django.dispatch import receiver
+from django.templatetags.static import static
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 from tree_queries.models import TreeNode
 from tree_queries.query import TreeQuerySet
 
 from bibliography.models import Source
+from maps.registry import get_dataset_runtime_compatibility, get_legacy_dataset_choices
 from utils.object_management.models import (
     NamedUserCreatedObject,
     UserCreatedObjectManager,
@@ -54,26 +56,11 @@ TYPES = (
     ("lau", "lau"),
 )
 
-GIS_SOURCE_MODELS = (
-    ("HamburgRoadsideTrees", "HamburgRoadsideTrees"),
-    ("HamburgGreenAreas", "HamburgGreenAreas"),
-    ("NantesGreenhouses", "NantesGreenhouses"),
-    ("NutsRegion", "NutsRegion"),
-    ("WasteCollection", "WasteCollection"),
-)
-
 BACKEND_TYPE_CHOICES = (
     ("legacy_model", "Legacy model"),
     ("django_model", "Django model"),
     ("local_relation", "Local relation"),
 )
-
-LEGACY_FEATURES_API_BASENAMES = {
-    "HamburgRoadsideTrees": "api-hamburg-roadside-trees",
-    "NantesGreenhouses": "api-nantes-greenhouses",
-    "NutsRegion": "api-nuts-region",
-    "WasteCollection": "api-waste-collection",
-}
 
 LAYER_TYPE_CHOICES = [
     ("region", "Region"),
@@ -1348,7 +1335,8 @@ class GeoDataset(NamedUserCreatedObject):
             "region", "map_configuration", "runtime_configuration"
         ).prefetch_related("sources", "column_policies")
 
-    preview = models.ImageField(upload_to="maps_geodataset/", default="generic_map.png")
+    DEFAULT_PREVIEW = "generic_map.png"
+    preview = models.ImageField(upload_to="maps_geodataset/", default=DEFAULT_PREVIEW)
     display_attribution = models.TextField(
         blank=True,
         default="",
@@ -1360,7 +1348,7 @@ class GeoDataset(NamedUserCreatedObject):
         Region, on_delete=models.CASCADE, null=False, related_name="geodatasets"
     )
     model_name = models.CharField(
-        max_length=56, choices=GIS_SOURCE_MODELS, blank=True, null=True
+        max_length=56, choices=get_legacy_dataset_choices, blank=True, null=True
     )  # TODO remove when switch to generic view is done
     sources = models.ManyToManyField(Source, related_name="geodatasets")
     data_content_type = models.ForeignKey(
@@ -1426,12 +1414,31 @@ class GeoDataset(NamedUserCreatedObject):
             return self.model_name
         return ""
 
+    @property
+    def has_unregistered_model_name(self):
+        """The saved selection can outlive the app that declares the choice."""
+        return bool(self.model_name) and self.model_name not in dict(
+            get_legacy_dataset_choices()
+        )
+
+    @property
+    def uses_local_relation(self):
+        runtime = self.get_runtime_configuration()
+        return runtime is not None and runtime.backend_type == "local_relation"
+
+    @property
+    def has_runtime(self):
+        """A saved dataset can outlive the app providing its feature model."""
+        return self.uses_local_relation or (
+            get_dataset_runtime_compatibility(self.get_runtime_model_name()) is not None
+        )
+
     def get_features_api_basename(self):
         runtime_configuration = self.get_runtime_configuration()
         if runtime_configuration and runtime_configuration.features_api_basename:
             return runtime_configuration.features_api_basename
-        runtime_model_name = self.get_runtime_model_name()
-        return LEGACY_FEATURES_API_BASENAMES.get(runtime_model_name, "")
+        compatibility = get_dataset_runtime_compatibility(self.get_runtime_model_name())
+        return compatibility.features_api_basename if compatibility else ""
 
     def get_visible_columns(self):
         return list(
@@ -1460,6 +1467,11 @@ class GeoDataset(NamedUserCreatedObject):
                 "column_name", flat=True
             )
         )
+
+    def get_preview_url(self):
+        if not self.preview or self.preview.name == self.DEFAULT_PREVIEW:
+            return static(f"img/{self.DEFAULT_PREVIEW}")
+        return self.preview.url
 
     def get_map_url(self):
         try:

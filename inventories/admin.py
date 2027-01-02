@@ -184,41 +184,35 @@ class ScenarioInventoryConfigurationAdmin(PolicyAdminMixin, admin.ModelAdmin):
         return format_html("<a href='{}'>{}</a>", url, obj.inventory_value.name)
 
 
+def _scenario_link(field_name):
+    @admin.display(description=f"{field_name.capitalize()} link")
+    def link(obj):
+        related = getattr(obj, field_name)
+        if related is None:
+            return "-"
+        opts = related._meta
+        url = reverse(
+            f"admin:{opts.app_label}_{opts.model_name}_change", args=(related.pk,)
+        )
+        return format_html("<a href='{}'>{}</a>", url, related.name)
+
+    return link
+
+
 @admin.register(Scenario)
 class ScenarioAdmin(PolicyAdminMixin, NamedUserCreatedObjectAdmin):
     list_display = (
         "name",
-        "region_link",
-        "catchment_link",
-        "showcase_link",
+        _scenario_link("region"),
+        _scenario_link("catchment"),
+        *(_scenario_link(name) for name in Scenario.project_links),
         "description",
         "status",
         "owner",
         "publication_status",
     )
     search_fields = ("name", "description")
-    autocomplete_fields = ("showcase",)
-
-    @staticmethod
-    def region_link(obj):
-        if not obj.region:
-            return "-"
-        url = reverse("admin:maps_region_change", args=(obj.region.id,))
-        return format_html("<a href='{}'>{}</a>", url, obj.region.name)
-
-    @staticmethod
-    def catchment_link(obj):
-        if not obj.catchment:
-            return "-"
-        url = reverse("admin:maps_catchment_change", args=(obj.catchment.id,))
-        return format_html("<a href='{}'>{}</a>", url, obj.catchment.name)
-
-    @staticmethod
-    def showcase_link(obj):
-        if not obj.showcase:
-            return "-"
-        url = reverse("admin:closecycle_showcase_change", args=(obj.showcase.id,))
-        return format_html("<a href='{}'>{}</a>", url, obj.showcase.name)
+    autocomplete_fields = tuple(Scenario.project_links)
 
     @staticmethod
     def status(obj):

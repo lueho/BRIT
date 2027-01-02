@@ -1,8 +1,7 @@
 "use strict";
 
-// Shared Leaflet feature highlighting helpers. Loaded site-wide by the base
-// templates ahead of maps.js and page-specific map scripts, so each map only
-// configures the style/promotion behaviour instead of reimplementing it.
+// Shared Leaflet feature highlighting helpers. Map templates load these
+// before maps.js and page-specific scripts.
 
 const MAP_FEATURE_HIGHLIGHT_STYLE = { color: '#f49a33' };
 

@@ -31,7 +31,6 @@ from bibliography.views import (
     SourceModalDetailView,
 )
 from maps.filters import CatchmentFilterSet
-from maps.utils import compute_collection_dataset_version
 from maps.views import (
     CatchmentCreateView,
     CatchmentDetailView,
@@ -83,6 +82,7 @@ from sources.waste_collection.forms import (
 from sources.waste_collection.frequency_service import (
     CollectionFrequencyScheduleService,
 )
+from sources.waste_collection.geojson import compute_collection_dataset_version
 from sources.waste_collection.models import (
     AggregatedCollectionPropertyValue,
     Collection,
@@ -302,6 +302,7 @@ class CollectorModalUpdateView(UserCreatedObjectModalUpdateView):
 
 class CollectorModalDeleteView(UserCreatedObjectModalDeleteView):
     model = Collector
+    include_scope_in_redirect = True
 
 
 # ----------- Collector Utils ------------------------------------------------------------------------------------------
@@ -1849,6 +1850,7 @@ class CollectionUpdateView(M2MInlineFormSetMixin, UserCreatedObjectUpdateView):
 
 class CollectionModalDeleteView(UserCreatedObjectModalDeleteView):
     model = Collection
+    include_scope_in_redirect = True
 
 
 class CollectionReviewFilterView(CollectionListMixin, ReviewObjectFilterView):

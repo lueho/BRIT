@@ -4,6 +4,14 @@ from django.utils.module_loading import import_string
 
 
 @dataclass(frozen=True)
+class MapExplorerCard:
+    title: str
+    description: str
+    icon_class: str
+    url_name: str
+
+
+@dataclass(frozen=True)
 class SourceDomainMapMount:
     mount_path: str
     urlconf: str

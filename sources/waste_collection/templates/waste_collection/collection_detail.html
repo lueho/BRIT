@@ -4,6 +4,7 @@
 {% load leaflet_tags %}
 {% load file_export_tags %}
 {% load moderation_tags %}
+{% load collection_tags %}
 {% block style_sheets %}
   {{ block.super }}
   <link rel="stylesheet" href="{% static 'css/source_url_display.min.css' %}">
@@ -454,7 +455,7 @@
   <script src="{% static 'js/source_url_display.min.js' %}"
           type="text/javascript"></script>
   {% if not review_mode %}
-    <script src="{% static 'js/maps.min.js' %}"></script>
+    {% include "maps/includes/map_scripts.html" %}
     {{ map_config|json_script:"mapConfig" }}
     <script type="text/javascript" nonce="{{ csp_nonce }}">
   const mapConfig = JSON.parse(document.getElementById("mapConfig").textContent);

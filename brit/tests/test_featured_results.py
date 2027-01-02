@@ -7,17 +7,18 @@ from django.contrib.staticfiles import finders
 from django.test import TestCase
 from django.urls import reverse
 
-from brit.featured import (
+from brit.featured import get_featured_destinations
+from brit.sitemap_registry import get_sitemap_items
+from sources.waste_collection.waste_atlas.featured import (
     BRIT_EU_ECN_FACTSHEETS,
     BRIT_EU_MAP_LINKS,
     ECN_BRIT_EU_URL,
     ECN_FACTSHEETS_URL,
-    FEATURED_DESTINATIONS,
 )
-from brit.sitemap_registry import get_sitemap_items
 from sources.waste_collection.waste_atlas.pages import ABFALLATLAS_URL, MAP_PAGES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+FEATURED_DESTINATIONS = get_featured_destinations()
 
 
 class FeatureParser(HTMLParser):
@@ -454,7 +455,10 @@ class BritEuResultsPageTests(TestCase):
         )
 
     def test_template_does_not_embed_archive_download_details(self):
-        source = (REPO_ROOT / "brit/templates/brit_eu_results.html").read_text()
+        source = (
+            REPO_ROOT
+            / "sources/waste_collection/waste_atlas/templates/brit_eu_results.html"
+        ).read_text()
 
         self.assertNotIn("BRIT-EU-R", source)
         self.assertNotIn(".zip", source)

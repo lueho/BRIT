@@ -37,6 +37,7 @@ from maps.population.models import PopulationDataset, PopulationObservation
 from maps.throttling import GeoJSONAnonThrottle
 from materials.models import Material
 from sources.waste_collection.derived_values import clear_derived_value_config_cache
+from sources.waste_collection.geojson import build_collection_cache_key
 from sources.waste_collection.importers import CollectionImporter
 from sources.waste_collection.models import (
     AggregatedCollectionPropertyValue,
@@ -783,8 +784,6 @@ class CollectionViewSetTestCase(APITestCase):
         This ensures that private collections cannot leak between users
         via shared cache keys.
         """
-        from maps.utils import build_collection_cache_key
-
         # Build cache keys for different users with private scope
         key_user1 = build_collection_cache_key(
             scope="private", user=self.regular_user, filters=None
@@ -802,8 +801,6 @@ class CollectionViewSetTestCase(APITestCase):
 
     def test_cache_key_same_for_published_scope(self):
         """Verify cache keys are shared for published scope (public data)."""
-        from maps.utils import build_collection_cache_key
-
         # Build cache keys for different users with published scope
         key_user1 = build_collection_cache_key(
             scope="published", user=self.regular_user, filters=None
@@ -830,8 +827,6 @@ class CollectionViewSetTestCase(APITestCase):
         - non-scope filters must still affect the key
         - private/review scope keys must remain distinct from published
         """
-        from maps.utils import build_collection_cache_key
-
         published_default_key = self._get_collection_cache_key()
         published_explicit_key = self._get_collection_cache_key({"scope": "published"})
         self.assertEqual(

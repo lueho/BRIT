@@ -1006,14 +1006,66 @@ def update_collection_names(sender, instance, created, **kwargs):
                 collection.save(update_fields=["name", "lastmodified_at"])
 
 
-class CollectionPropertyValue(PropertyValue):
+class CollectionMeasurement(PropertyValue):
+    """Measurements for a single collection or an aggregate of collections."""
+
     sources = models.ManyToManyField(
         Source,
         blank=True,
         help_text="Sources or references for this property value.",
     )
-    collection = models.ForeignKey(Collection, on_delete=models.CASCADE)
     year = models.PositiveSmallIntegerField(null=True, validators=[YEAR_VALIDATOR])
+
+    # The derivation pipeline compares these inputs with the persisted row
+    # under lock. Aggregate membership changes are handled by M2M signals.
+    _DERIVED_INPUT_FIELDS = (
+        "year",
+        "property_id",
+        "unit_id",
+        "average",
+        "is_derived",
+    )
+
+    class Meta(PropertyValue.Meta):
+        abstract = True
+
+    @property
+    def measurement_decimal_places(self):
+        name = (self.measurement_name or "").strip().lower()
+        if name.startswith(
+            ("connection rate", "specific waste collected", "total waste collected")
+        ):
+            return 1
+        return None
+
+    def save(self, *args, **kwargs):
+        using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
+        kwargs["using"] = using
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and not update_fields:
+            return
+        if self.is_derived:
+            return super().save(*args, **kwargs)
+        with transaction.atomic(using=using):
+            previous = None
+            if self.pk is not None:
+                previous = (
+                    type(self)
+                    .objects.using(using)
+                    .select_for_update(no_key=True)
+                    .filter(pk=self.pk)
+                    .values(*self._DERIVED_INPUT_FIELDS)
+                    .first()
+                )
+            self._derived_previous_inputs = previous
+            try:
+                return super().save(*args, **kwargs)
+            finally:
+                del self._derived_previous_inputs
+
+
+class CollectionPropertyValue(CollectionMeasurement):
+    collection = models.ForeignKey(Collection, on_delete=models.CASCADE)
     is_derived = models.BooleanField(
         default=False,
         help_text="True when this value was computed from another property (e.g. total ↔ specific via population).",
@@ -1031,41 +1083,10 @@ class CollectionPropertyValue(PropertyValue):
         ),
     )
 
-    # Persisted input fields decisive for whether a linked projection must be
-    # recomputed. Compared against the freshly persisted row under the source
-    # lock, not against unsaved in-memory values.
     _DERIVED_INPUT_FIELDS = (
         "collection_id",
-        "year",
-        "property_id",
-        "unit_id",
-        "average",
-        "is_derived",
+        *CollectionMeasurement._DERIVED_INPUT_FIELDS,
     )
-
-    def save(self, *args, **kwargs):
-        using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
-        kwargs["using"] = using
-        update_fields = kwargs.get("update_fields")
-        if update_fields is not None and not update_fields:
-            return
-        if self.is_derived:
-            return super().save(*args, **kwargs)
-        with transaction.atomic(using=using):
-            previous = None
-            if self.pk is not None:
-                previous = (
-                    CollectionPropertyValue.objects.using(using)
-                    .select_for_update(no_key=True)
-                    .filter(pk=self.pk)
-                    .values(*self._DERIVED_INPUT_FIELDS)
-                    .first()
-                )
-            self._derived_previous_inputs = previous
-            try:
-                return super().save(*args, **kwargs)
-            finally:
-                del self._derived_previous_inputs
 
     def get_breadcrumb_object_label(self):
         label = f"{self.property}: {self.display_average}"
@@ -1088,7 +1109,7 @@ class CollectionPropertyValue(PropertyValue):
             return True
         return bool(collection.valid_until and self.year > collection.valid_until.year)
 
-    class Meta(PropertyValue.Meta):
+    class Meta(CollectionMeasurement.Meta):
         constraints = [
             models.UniqueConstraint(
                 fields=["derived_from"],
@@ -1122,16 +1143,10 @@ class CollectionPropertyValue(PropertyValue):
         ]
 
 
-class AggregatedCollectionPropertyValue(PropertyValue):
+class AggregatedCollectionPropertyValue(CollectionMeasurement):
     collections = models.ManyToManyField(
         Collection,
     )
-    sources = models.ManyToManyField(
-        Source,
-        blank=True,
-        help_text="Sources or references for this property value.",
-    )
-    year = models.PositiveSmallIntegerField(null=True, validators=[YEAR_VALIDATOR])
     is_derived = models.BooleanField(
         default=False,
         help_text="True when this value was computed from another aggregate (e.g. total ↔ specific via combined catchment population).",
@@ -1149,42 +1164,7 @@ class AggregatedCollectionPropertyValue(PropertyValue):
         ),
     )
 
-    # Persisted scalar input fields decisive for whether a linked projection
-    # must be recomputed. Collection membership is an input too but changes
-    # through the collections through-model, which signals recomputation.
-    _DERIVED_INPUT_FIELDS = (
-        "year",
-        "property_id",
-        "unit_id",
-        "average",
-        "is_derived",
-    )
-
-    def save(self, *args, **kwargs):
-        using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
-        kwargs["using"] = using
-        update_fields = kwargs.get("update_fields")
-        if update_fields is not None and not update_fields:
-            return
-        if self.is_derived:
-            return super().save(*args, **kwargs)
-        with transaction.atomic(using=using):
-            previous = None
-            if self.pk is not None:
-                previous = (
-                    AggregatedCollectionPropertyValue.objects.using(using)
-                    .select_for_update(no_key=True)
-                    .filter(pk=self.pk)
-                    .values(*self._DERIVED_INPUT_FIELDS)
-                    .first()
-                )
-            self._derived_previous_inputs = previous
-            try:
-                return super().save(*args, **kwargs)
-            finally:
-                del self._derived_previous_inputs
-
-    class Meta(PropertyValue.Meta):
+    class Meta(CollectionMeasurement.Meta):
         constraints = [
             models.UniqueConstraint(
                 fields=["derived_from"],

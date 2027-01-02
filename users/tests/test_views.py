@@ -7,12 +7,14 @@ from unittest.mock import patch
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser, Permission, User
 from django.contrib.sites.models import Site
+from django.db import connection
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from registration.models import RegistrationProfile
 
 from users.models import UserProfile
 from users.views import RegistrationView
+from utils.object_management.models import ReviewAction
 
 SEND_EMAIL = "registration.models.RegistrationProfile.send_activation_email"
 
@@ -299,3 +301,43 @@ class UserDeleteViewTests(TestCase):
         response = self.client.post(self.url(self.victim))
         self.assertEqual(response.status_code, 302)
         self.assertFalse(User.objects.filter(pk=self.victim.pk).exists())
+
+    def test_modal_validation_does_not_delete_the_account(self):
+        self.client.force_login(self.plain)
+        response = self.client.post(
+            self.url(self.plain), HTTP_X_REQUESTED_WITH="XMLHttpRequest"
+        )
+        self.assertEqual(response.status_code, 204)
+        self.assertTrue(User.objects.filter(pk=self.plain.pk).exists())
+
+    def test_retained_foreign_key_rolls_back_the_whole_deletion(self):
+        # A disabled app leaves a deferred FK that Django's collector cannot see.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "CREATE TABLE disabled_app_record (owner_id integer "
+                "REFERENCES auth_user(id) DEFERRABLE INITIALLY DEFERRED)"
+            )
+            cursor.execute(
+                "INSERT INTO disabled_app_record (owner_id) VALUES (%s)",
+                [self.plain.pk],
+            )
+        profile = UserProfile.objects.create(user=self.plain)
+        self.client.force_login(self.plain)
+        response = self.client.post(self.url(self.plain), follow=True)
+        self.assertContains(response, "This account is still linked to saved records")
+        self.assertTrue(User.objects.filter(pk=self.plain.pk).exists())
+        self.assertTrue(UserProfile.objects.filter(pk=profile.pk).exists())
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT owner_id FROM disabled_app_record")
+            self.assertEqual(cursor.fetchone(), (self.plain.pk,))
+
+    def test_admin_sees_why_a_protected_account_was_retained(self):
+        ReviewAction.objects.create(
+            user=self.victim,
+            content_object=self.victim,
+            action=ReviewAction.ACTION_EDITED,
+        )
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url(self.victim), follow=True)
+        self.assertContains(response, "This account is still linked to saved records")
+        self.assertTrue(User.objects.filter(pk=self.victim.pk).exists())

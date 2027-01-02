@@ -2,7 +2,6 @@ import hashlib
 import json
 import zlib
 from contextlib import closing
-from importlib import import_module
 from io import BytesIO
 from threading import BoundedSemaphore
 
@@ -16,8 +15,6 @@ from django.db.models.expressions import RawSQL
 from django.utils import timezone
 from rest_framework.serializers import ReadOnlyField
 from rest_framework.utils.encoders import JSONEncoder
-
-from utils.object_management.policy import scope_queryset
 
 INITIALIZATION_DEPENDENCIES = ["object_management", "properties"]
 
@@ -195,7 +192,7 @@ def ensure_initial_data(stdout=None):
     created["default_map_configuration"] = map_config_created
 
 
-def _generate_filter_key_part(filters=None):
+def generate_filter_key_part(filters=None):
     """Helper to generate a deterministic string from filter parameters."""
     if not filters:
         return "all"
@@ -213,7 +210,7 @@ def get_location_cache_key(location_id=None, filters=None):
         # Usually GeoJSON would be for collections, but handle single ID if needed
         key = f"location_geojson:id:{location_id}"
     else:
-        filter_part = _generate_filter_key_part(filters)
+        filter_part = generate_filter_key_part(filters)
         key = f"location_geojson:filter:{filter_part}"
     return key
 
@@ -230,9 +227,9 @@ def get_region_cache_key(region_id=None, filters=None):
     if region_id:
         key = f"region_geojson:id:{region_id}"
         if filters_copy:
-            key = f"{key}:filter:{_generate_filter_key_part(filters_copy)}"
+            key = f"{key}:filter:{generate_filter_key_part(filters_copy)}"
     else:
-        filter_part = _generate_filter_key_part(filters_copy)
+        filter_part = generate_filter_key_part(filters_copy)
         key = f"region_geojson:filter:{filter_part}"
     return key
 
@@ -247,9 +244,9 @@ def get_catchment_cache_key(catchment_id=None, filters=None):
     if catchment_id:
         key = f"catchment_geojson:id:{catchment_id}"
         if filters_copy:
-            key = f"{key}:filter:{_generate_filter_key_part(filters_copy)}"
+            key = f"{key}:filter:{generate_filter_key_part(filters_copy)}"
     else:
-        filter_part = _generate_filter_key_part(filters_copy)
+        filter_part = generate_filter_key_part(filters_copy)
         key = f"catchment_geojson:filter:{filter_part}"
     return key
 
@@ -281,7 +278,7 @@ def get_nuts_region_cache_key(
     filters_copy.pop("version", None)  # Already handled by 'version' parameter
 
     if filters_copy:
-        filter_part = _generate_filter_key_part(filters_copy)
+        filter_part = generate_filter_key_part(filters_copy)
         parts.append(f"filter:{filter_part}")
     elif len(parts) == 1:  # Only "nuts_geojson", no vintage/level/parent/id
         parts.append(
@@ -289,83 +286,6 @@ def get_nuts_region_cache_key(
         )  # Indicate fetching all NUTS regions if no level/parent/filter
 
     return ":".join(parts)
-
-
-def _get_waste_collection_model():
-    try:
-        module = import_module("sources.waste_collection.geojson")
-    except (ImportError, ModuleNotFoundError):
-        return None
-    return getattr(module, "Collection", None)
-
-
-def compute_collection_dataset_version(scope="published", user=None):
-    """Compute a scope-aware dataset version hash for Collections.
-
-    This is a shared utility used by both the viewset and cache warm-up task
-    to ensure consistent cache key generation.
-
-    Args:
-        scope: One of "published", "private", or "review"
-        user: The requesting user (for scope-based filtering)
-
-    Returns:
-        A 12-character hash string representing the dataset state.
-    """
-    from django.db.models import Count, Max, Min
-
-    collection_model = _get_waste_collection_model()
-    if collection_model is None:
-        base = f"{scope}:0:0:0:0"
-        return hashlib.sha1(base.encode("utf-8")).hexdigest()[:12]
-
-    qs = scope_queryset(user, collection_model.objects.all(), scope)
-
-    agg = qs.aggregate(
-        cnt=Count("pk"),
-        max_mod=Max("lastmodified_at"),
-        min_id=Min("pk"),
-        max_id=Max("pk"),
-    )
-    cnt = agg.get("cnt") or 0
-    max_mod = agg.get("max_mod")
-    ts = int(max_mod.timestamp()) if max_mod else 0
-    min_id = agg.get("min_id") or 0
-    max_id = agg.get("max_id") or 0
-    base = f"{scope}:{cnt}:{ts}:{min_id}:{max_id}"
-    return hashlib.sha1(base.encode("utf-8")).hexdigest()[:12]
-
-
-def build_collection_cache_key(
-    scope="published", user=None, filters=None, id_list=None
-):
-    """Build a deterministic cache key for Collection GeoJSON data.
-
-    This is a shared utility used by both the viewset and cache warm-up task
-    to ensure consistent cache key generation.
-
-    Args:
-        scope: One of "published", "private", or "review"
-        user: The requesting user (for dataset version computation)
-        filters: Dict of filter parameters (excluding transient keys)
-        id_list: List of specific IDs if requesting by ID
-
-    Returns:
-        A cache key string.
-    """
-    dv = compute_collection_dataset_version(scope, user)
-
-    # If specific IDs are requested, build an ID-specific key
-    if id_list:
-        try:
-            ids_sorted = sorted([str(int(x)) for x in id_list])
-        except (ValueError, TypeError):
-            ids_sorted = sorted([str(x) for x in id_list])
-        return f"collection_geojson:id:{','.join(ids_sorted)}:dv:{dv}"
-
-    # Build filter part
-    filter_part = _generate_filter_key_part(filters)
-    return f"collection_geojson:filter:{filter_part}:dv:{dv}"
 
 
 AUTHZ_GEOJSON_CACHE_PREFIX = "authz-v1:"
@@ -423,7 +343,7 @@ def geojson_version_aggregates(geometry_field=None):
     return aggregates
 
 
-def geojson_version_token(aggregates, timestamp=None):
+def geojson_version_token(aggregates, timestamp=None, *, scope=None):
     if timestamp is None:
         modified = aggregates.get("max_mod")
         timestamp = (
@@ -433,6 +353,8 @@ def geojson_version_token(aggregates, timestamp=None):
         f"{aggregates.get('cnt') or 0}:{timestamp or 0}:"
         f"{aggregates.get('min_id') or 0}:{aggregates.get('max_id') or 0}"
     )
+    if scope is not None:
+        signature = f"{scope}:{signature}"
     return hashlib.sha1(signature.encode("utf-8")).hexdigest()[:12]
 
 

@@ -5,11 +5,7 @@ Usage:
     # Warm all caches
     python manage.py warm_geojson_cache
 
-    # Warm only roadside trees cache
-    python manage.py warm_geojson_cache --trees
-
-    # Warm only collections cache
-    python manage.py warm_geojson_cache --collections
+    # Use --help to list additional caches provided by installed domains.
 
     # Warm only NUTS regions cache
     python manage.py warm_geojson_cache --nuts
@@ -28,28 +24,22 @@ from maps.cache_warmup import (
     warm_nuts_geojson_cache,
     warm_region_geojson_cache,
 )
-from maps.registry import get_source_domain_geojson_cache_warmers
+from maps.registry import (
+    get_geojson_cache_options,
+    get_source_domain_geojson_cache_warmers,
+)
 
 
 class Command(BaseCommand):
     help = "Warm GeoJSON caches to prevent timeout on first request"
 
-    FLAG_TO_PLUGIN = {
-        "trees": ("roadside_trees", "Roadside Trees"),
-        "collections": ("waste_collection", "Waste Collections"),
-    }
-
     def add_arguments(self, parser):
-        parser.add_argument(
-            "--trees",
-            action="store_true",
-            help="Warm only the roadside trees cache",
-        )
-        parser.add_argument(
-            "--collections",
-            action="store_true",
-            help="Warm only the waste collections cache",
-        )
+        for flag, (_, display_name) in get_geojson_cache_options().items():
+            parser.add_argument(
+                f"--{flag}",
+                action="store_true",
+                help=f"Warm only the {display_name} cache",
+            )
         parser.add_argument(
             "--nuts",
             action="store_true",
@@ -91,21 +81,14 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         from maps.tasks import warm_all_geojson_caches, warm_base_geojson_caches
 
-        warm_trees = options["trees"]
-        warm_collections = options["collections"]
+        flags = get_geojson_cache_options()
+        selected = [flag for flag in flags if options[flag.replace("-", "_")]]
         warm_nuts = options["nuts"]
         warm_regions = options["regions"]
         run_async = options["run_async"]
-        warmers_by_slug = dict(get_source_domain_geojson_cache_warmers())
-
-        # If no flag specified, warm all
-        if not (warm_trees or warm_collections or warm_nuts or warm_regions):
-            warm_trees = True
-            warm_collections = True
-            warm_nuts = True
-            warm_regions = True
-
-        warm_all = warm_trees and warm_collections and warm_nuts and warm_regions
+        warm_all = not (selected or warm_nuts or warm_regions) or (
+            warm_nuts and warm_regions and len(selected) == len(flags)
+        )
 
         nuts_levels = [int(level) for level in options["nuts_levels"].split(",")]
         nuts_limit = options["limit"]
@@ -147,14 +130,12 @@ class Command(BaseCommand):
                 if warm_regions:
                     self._warm_regions_cache(regions_limit)
 
-        if warm_trees:
-            self._warm_selected_cache("trees", warmers_by_slug, run_async)
+        warmers_by_slug = dict(get_source_domain_geojson_cache_warmers())
+        for flag in selected:
+            slug, display_name = flags[flag]
+            self._warm_selected_cache(slug, display_name, warmers_by_slug, run_async)
 
-        if warm_collections:
-            self._warm_selected_cache("collections", warmers_by_slug, run_async)
-
-    def _warm_selected_cache(self, option_name, warmers_by_slug, run_async):
-        slug, display_name = self.FLAG_TO_PLUGIN[option_name]
+    def _warm_selected_cache(self, slug, display_name, warmers_by_slug, run_async):
         task = warmers_by_slug.get(slug)
         if task is None:
             self.stdout.write(

@@ -241,19 +241,23 @@ class ScenarioCreateView(UserCreatedObjectCreateView):
 
 
 def scenario_presentation_context(scenario, user):
-    """Region, catchment and showcase of ``scenario`` that ``user`` may read."""
-
-    def visible(model, pk):
-        if pk is None:
-            return None
-        return filter_queryset_for_user(model.objects.filter(pk=pk), user).first()
-
-    showcase_model = Scenario._meta.get_field("showcase").related_model
-    return {
-        "visible_region": visible(Region, scenario.region_id),
-        "visible_catchment": visible(Catchment, scenario.catchment_id),
-        "visible_showcase": visible(showcase_model, scenario.showcase_id),
+    """Only link to locations and project records the viewer can read."""
+    labels = {
+        "region": "Region",
+        "catchment": "Catchment",
+        **{name: link.label for name, link in Scenario.project_links.items()},
     }
+    visible_links = []
+    for name, label in labels.items():
+        field = Scenario._meta.get_field(name)
+        pk = getattr(scenario, field.attname)
+        if pk is None:
+            continue
+        queryset = field.related_model.objects.filter(pk=pk)
+        record = filter_queryset_for_user(queryset, user).first()
+        if record is not None:
+            visible_links.append((label, record))
+    return {"visible_scenario_links": visible_links}
 
 
 def _dataset_label(dataset, user):
@@ -391,6 +395,7 @@ class ScenarioModalDeleteView(
     ScenarioEvaluationConflictMixin, UserCreatedObjectModalDeleteView
 ):
     model = Scenario
+    include_scope_in_redirect = True
 
 
 # ----------- Scenario Utils -------------------------------------------------------------------------------------------
@@ -760,7 +765,7 @@ class ScenarioAddInventoryAlgorithmView(
         algorithm = _get_posted_object_or_404(
             InventoryAlgorithm,
             ref or None,
-            queryset=InventoryAlgorithm.objects.exclude(
+            queryset=InventoryAlgorithm.selectable().exclude(
                 source_module=GENERIC_MODULE_PATH
             ),
         )
@@ -938,7 +943,9 @@ class ScenarioAlgorithmConfigurationUpdateView(
         )
         feedstock = _posted_feedstock(request)
         new_algorithm = _get_posted_object_or_404(
-            InventoryAlgorithm, request.POST.get("inventory_algorithm")
+            InventoryAlgorithm,
+            request.POST.get("inventory_algorithm"),
+            queryset=InventoryAlgorithm.selectable(),
         )
         try:
             sample_series = _posted_sample_series(request, feedstock)
@@ -975,9 +982,8 @@ class ScenarioAlgorithmConfigurationUpdateView(
         return config
 
     def get_context_data(self, **kwargs):
-        context = self.get_initial()
-        context["form"] = self.get_form()
-        return super().get_context_data(**context)
+        form = self.get_form()
+        return super().get_context_data(form=form, **form.initial)
 
     def get(self, request, *args, **kwargs):
         self.object = self.get_object()
@@ -1081,7 +1087,7 @@ class ScenarioInventoryAlgorithmAutocompleteView(InventoryAlgorithmAutocompleteV
         except (Material.DoesNotExist, GeoDataset.DoesNotExist):
             return InventoryAlgorithm.objects.none()
 
-        return InventoryAlgorithm.objects.filter(
+        return InventoryAlgorithm.selectable().filter(
             feedstocks=feedstock,
             geodataset=geodataset,
         )
@@ -1155,8 +1161,10 @@ class GeoDatasetFunctionsAPIView(LoginRequiredMixin, APIView):
 
         # Generic count and area inventories are streams now; their former
         # algorithm records are no longer offered.
-        algorithms = InventoryAlgorithm.objects.filter(geodataset=geodataset).exclude(
-            source_module=GENERIC_MODULE_PATH
+        algorithms = (
+            InventoryAlgorithm.selectable()
+            .filter(geodataset=geodataset)
+            .exclude(source_module=GENERIC_MODULE_PATH)
         )
         feedstock_id = request.query_params.get("feedstock")
         if feedstock_id:
