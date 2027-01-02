@@ -304,6 +304,9 @@ class UrbanGreenSpacesPluginIntegrationTestCase(SimpleTestCase):
 
         self.assertEqual(response.status_code, 301)
         self.assertEqual(response["Location"], "/maps/hamburg/green_areas/map/")
+        destination = legacy_redirect_response(response["Location"])
+        self.assertEqual(destination.status_code, 301)
+        self.assertEqual(destination["Location"], reverse("maps-explorer"))
 
 
 class GreenhousesPluginIntegrationTestCase(SimpleTestCase):
