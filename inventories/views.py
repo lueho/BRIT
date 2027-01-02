@@ -498,9 +498,16 @@ def _parse_kwarg_rows(request, geodataset=None):
                     "underscores only, starting with a letter (max 28 characters)."
                 )
             try:
-                InventoryAlgorithms._validate_columns(
-                    get_dataset_runtime_adapter(geodataset), table.key_columns
-                )
+                adapter = get_dataset_runtime_adapter(geodataset)
+                InventoryAlgorithms._validate_columns(adapter, table.key_columns)
+                if getattr(adapter, "uses_local_relation", False):
+                    hidden = set(table.key_columns) - (
+                        InventoryAlgorithms.visible_relation_columns(adapter)
+                    )
+                    if hidden:
+                        raise ImproperlyConfigured(
+                            f"Unknown feature filter column '{sorted(hidden)[0]}'."
+                        )
             except ImproperlyConfigured as exc:
                 raise InvalidParameterValue(
                     f"Lookup table '{table.name}' is incompatible with this dataset: {exc}"
@@ -517,7 +524,9 @@ def _parse_kwarg_rows(request, geodataset=None):
             )
         elif origin == FactorOrigin.FEATURE_COLUMN:
             feature_col = feature_col.strip()
-            if not feature_col or (numeric_cols and feature_col not in numeric_cols):
+            if not feature_col or (
+                geodataset is not None and feature_col not in numeric_cols
+            ):
                 raise InvalidParameterValue(
                     f"Choose a numeric column of this dataset for parameter '{name}'."
                 )

@@ -530,16 +530,30 @@ class InventoryAlgorithms(InventoryAlgorithmsBase):
         return columns
 
     @staticmethod
-    def _relation_feature_columns(adapter):
+    def visible_relation_columns(adapter, *, filterable=False):
+        """Names of the local relation columns its column policy exposes."""
+        return {
+            policy.column_name
+            for policy in adapter.get_visible_column_policies()
+            if policy.is_filterable or not filterable
+        }
+
+    @classmethod
+    def _relation_feature_columns(cls, adapter):
         config = adapter.runtime_configuration
         excluded = {
             config.primary_key_column,
             config.geometry_column,
         }
+        allowed = cls.visible_relation_columns(adapter, filterable=True)
         columns = []
         for column in adapter._get_existing_columns():
             name = column["column_name"]
-            if name in excluded or column["udt_name"] == "geometry":
+            if (
+                name in excluded
+                or name not in allowed
+                or column["udt_name"] == "geometry"
+            ):
                 continue
             values = adapter._get_distinct_filter_values(name)[:50]
             columns.append({"name": name, "values": [str(v) for v in values]})
@@ -556,10 +570,12 @@ class InventoryAlgorithms(InventoryAlgorithmsBase):
         adapter = get_dataset_runtime_adapter(geodataset)
         if getattr(adapter, "uses_local_relation", False):
             config = adapter.runtime_configuration
+            visible = cls.visible_relation_columns(adapter)
             return [
                 column["column_name"]
                 for column in adapter._get_existing_columns()
-                if column["udt_name"] in cls._NUMERIC_UDT_NAMES
+                if column["column_name"] in visible
+                and column["udt_name"] in cls._NUMERIC_UDT_NAMES
                 and column["column_name"] != config.primary_key_column
                 and IDENTIFIER_PATTERN.match(column["column_name"])
             ]
