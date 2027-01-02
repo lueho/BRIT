@@ -6,12 +6,19 @@ from uuid import uuid4
 from django.contrib.auth.models import AnonymousUser, Permission
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.gis.geos import MultiPolygon, Polygon
+from django.db import connection
 from django.test import Client, SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils.html import escapejs
 
 from layer_manager.models import Layer
-from maps.models import Catchment, GeoDataset, Region
+from maps.models import (
+    Catchment,
+    GeoDataset,
+    GeoDatasetColumnPolicy,
+    GeoDatasetRuntimeConfiguration,
+    Region,
+)
 from materials.models import Material, SampleSeries
 from utils.object_management.models import User
 from utils.object_management.views import (
@@ -22,6 +29,7 @@ from utils.object_management.views import (
 from utils.tests.testcases import AbstractTestCases
 
 from ..models import (
+    FactorLookupTable,
     InventoryAlgorithm,
     InventoryAlgorithmParameter,
     InventoryAlgorithmParameterValue,
@@ -984,6 +992,210 @@ class GenericAlgorithmAddViewTestCase(TestCase):
             )
         )
         self.assertEqual(response.status_code, 404)
+
+
+class HiddenDatasetColumnPolicyTestCase(TestCase):
+    """Columns the dataset owner hid through the column policy are neither
+    listed by the functions API nor accepted when a stream is posted."""
+
+    relation_name = "inv_hidden_column_policy_points"
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.dataset_owner = User.objects.create_user(username="hidden-col-owner")
+        cls.user = User.objects.create_user(username="hidden-col-user")
+        cls.user.user_permissions.add(
+            Permission.objects.get(codename="change_scenario")
+        )
+        cls.region = Region.objects.create(
+            name="Hidden Col Region", publication_status="published"
+        )
+        catchment = Catchment.objects.create(
+            name="Hidden Col Catchment",
+            region=cls.region,
+            parent_region=cls.region,
+            publication_status="published",
+        )
+        cls.scenario = Scenario.objects.create(
+            name="Hidden Col Scenario",
+            owner=cls.user,
+            region=cls.region,
+            catchment=catchment,
+        )
+        cls.material = Material.objects.create(
+            name="Hidden Col Material", publication_status="published"
+        )
+        cls.dataset = GeoDataset.objects.create(
+            name="Hidden Col Points",
+            owner=cls.dataset_owner,
+            region=cls.region,
+            publication_status="published",
+        )
+        GeoDatasetRuntimeConfiguration.objects.create(
+            dataset=cls.dataset,
+            backend_type="local_relation",
+            schema_name="public",
+            relation_name=cls.relation_name,
+            geometry_column="geom",
+            primary_key_column="feature_id",
+        )
+        for column, visible, filterable in (
+            ("crop", True, True),
+            ("area_ha", True, False),
+            ("secret_note", False, False),
+            ("secret_mass", False, False),
+            ("hidden_filterable", False, True),
+        ):
+            GeoDatasetColumnPolicy.objects.create(
+                dataset=cls.dataset,
+                column_name=column,
+                is_visible=visible,
+                is_filterable=filterable,
+            )
+
+    def setUp(self):
+        with connection.cursor() as cursor:
+            cursor.execute(f"DROP TABLE IF EXISTS public.{self.relation_name}")
+            cursor.execute(
+                f"""
+                CREATE TABLE public.{self.relation_name} (
+                    feature_id integer PRIMARY KEY,
+                    crop varchar(40),
+                    area_ha double precision,
+                    secret_note varchar(40),
+                    secret_mass double precision,
+                    hidden_filterable varchar(40),
+                    unpoliced integer,
+                    geom geometry(Point, 4326)
+                )
+                """
+            )
+            cursor.execute(
+                f"""
+                INSERT INTO public.{self.relation_name} VALUES
+                (1, 'Wheat', 2.0, 'confidential', 7.0, 'x', 3,
+                 ST_GeomFromText('POINT(0.5 0.5)', 4326))
+                """
+            )
+
+    def tearDown(self):
+        with connection.cursor() as cursor:
+            cursor.execute(f"DROP TABLE IF EXISTS public.{self.relation_name}")
+
+    def _functions(self):
+        self.client.force_login(self.user)
+        response = self.client.get(
+            reverse(
+                "api-geodataset-functions", kwargs={"geodataset_pk": self.dataset.pk}
+            )
+        )
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def _post(self, **overrides):
+        data = {
+            "feedstock": self.material.pk,
+            "geodataset": self.dataset.pk,
+            "generic_function": "count_based_production",
+            "kwarg_name": ["unit_yield"],
+            "kwarg_value": ["1"],
+            "kwarg_unit": ["Mg / year"],
+        }
+        data.update(overrides)
+        self.client.force_login(self.user)
+        return self.client.post(
+            reverse("scenario-add-configuration", kwargs={"pk": self.scenario.pk}),
+            data,
+        )
+
+    def test_functions_api_lists_only_visible_filterable_columns(self):
+        columns = {c["name"]: c["values"] for c in self._functions()["columns"]}
+        self.assertEqual(columns, {"crop": ["Wheat"]})
+
+    def test_functions_api_lists_only_visible_numeric_columns(self):
+        self.assertEqual(self._functions()["numeric_columns"], ["area_ha"])
+
+    def test_stream_filter_on_visible_filterable_column_is_accepted(self):
+        response = self._post(filter_column="crop", filter_value="Wheat")
+        self.assertEqual(response.status_code, 302)
+
+    def test_stream_filter_on_hidden_column_returns_400(self):
+        for column in ("secret_note", "hidden_filterable", "unpoliced", "area_ha"):
+            with self.subTest(column=column):
+                response = self._post(filter_column=column, filter_value="x")
+                self.assertEqual(response.status_code, 400)
+        self.assertFalse(InventoryStream.objects.exists())
+
+    def test_stream_base_on_visible_numeric_column_is_accepted(self):
+        response = self._post(
+            generic_function="",
+            algorithm_choice="stream:column_sum",
+            base_column="area_ha",
+        )
+        self.assertEqual(response.status_code, 302)
+
+    def test_stream_base_on_hidden_column_returns_400(self):
+        for column in ("secret_mass", "unpoliced"):
+            with self.subTest(column=column):
+                response = self._post(
+                    generic_function="",
+                    algorithm_choice="stream:column_sum",
+                    base_column=column,
+                )
+                self.assertEqual(response.status_code, 400)
+        self.assertFalse(InventoryStream.objects.exists())
+
+    def test_feature_column_factor_on_hidden_column_returns_400(self):
+        response = self._post(
+            kwarg_name=["unit_yield", "mass"],
+            kwarg_origin=["manual", "feature_column"],
+            kwarg_value=["1", ""],
+            kwarg_unit=["Mg / year", ""],
+            kwarg_feature_column=["", "secret_mass"],
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(InventoryStream.objects.exists())
+
+    def test_feature_column_factor_rejected_when_no_numeric_column_is_visible(self):
+        GeoDatasetColumnPolicy.objects.filter(
+            dataset=self.dataset, column_name="area_ha"
+        ).update(is_visible=False)
+        response = self._post(
+            kwarg_name=["unit_yield", "mass"],
+            kwarg_origin=["manual", "feature_column"],
+            kwarg_value=["1", ""],
+            kwarg_unit=["Mg / year", ""],
+            kwarg_feature_column=["", "secret_mass"],
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(InventoryStream.objects.exists())
+
+    def test_functions_api_omits_lookup_tables_keyed_on_hidden_columns(self):
+        usable = FactorLookupTable.objects.create(
+            owner=self.user, name="By crop", key_columns=["crop"], unit=""
+        )
+        FactorLookupTable.objects.create(
+            owner=self.user, name="By secret", key_columns=["secret_note"], unit=""
+        )
+        tables = self._functions()["lookup_tables"]
+        self.assertEqual([t["id"] for t in tables], [usable.pk])
+
+    def test_lookup_table_keyed_on_hidden_column_returns_400(self):
+        table = FactorLookupTable.objects.create(
+            owner=self.user,
+            name="By secret note",
+            key_columns=["secret_note"],
+            unit="",
+        )
+        response = self._post(
+            kwarg_name=["unit_yield", "factor"],
+            kwarg_origin=["manual", "lookup_table"],
+            kwarg_value=["1", ""],
+            kwarg_unit=["Mg / year", ""],
+            kwarg_lookup_table=["", str(table.pk)],
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(InventoryStream.objects.exists())
 
 
 class ScenarioDownloadSummaryAuthTests(TestCase):

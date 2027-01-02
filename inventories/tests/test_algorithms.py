@@ -18,6 +18,7 @@ from inventories.models import (
 from maps.models import (
     Catchment,
     GeoDataset,
+    GeoDatasetColumnPolicy,
     GeoDatasetRuntimeConfiguration,
     Region,
 )
@@ -268,6 +269,12 @@ class CountBasedProductionLocalRelationTestCase(GenericAlgorithmBase):
         self.assertEqual(aggregated_value(result, "Count")["value"], 1)
 
     def test_feature_columns_on_local_relation(self):
+        GeoDatasetColumnPolicy.objects.create(
+            dataset=self.dataset,
+            column_name="crop",
+            is_visible=True,
+            is_filterable=True,
+        )
         columns = InventoryAlgorithms.feature_columns(self.dataset)
         names = {c["name"] for c in columns}
         self.assertIn("crop", names)
