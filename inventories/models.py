@@ -106,12 +106,27 @@ class InventoryAlgorithm(models.Model):
 
     @staticmethod
     def available_functions(module_name):
-        module = import_provider(module_name)
+        methods = import_provider(module_name).InventoryAlgorithms
         return [
-            alg
-            for alg in module.InventoryAlgorithms.__dict__
-            if not alg.startswith("__")
+            name
+            for name in dir(methods)
+            if not name.startswith("_") and callable(getattr(methods, name))
         ]
+
+    @classmethod
+    def selectable(cls):
+        """Keep saved algorithms, but only offer methods their providers can run."""
+        available = models.Q(pk__in=[])
+        for provider in installed_providers():
+            functions = cls.available_functions(provider.module)
+            available |= models.Q(
+                source_module__in=provider.references(), function_name__in=functions
+            )
+            # A saved method can belong to a different app than its old module.
+            for name, paths in provider.moved_functions.items():
+                if name in functions:
+                    available |= models.Q(source_module__in=paths, function_name=name)
+        return cls.objects.filter(available)
 
     @staticmethod
     def build_task_reference(source_module, function_name):
@@ -404,9 +419,9 @@ class Scenario(NamedUserCreatedObject):
             feedstocks = Material.objects.filter(id=feedstock.id)
 
         return self.compatible_geodatasets().filter(
-            id__in=InventoryAlgorithm.objects.filter(feedstocks__in=feedstocks).values(
-                "geodataset"
-            )
+            id__in=InventoryAlgorithm.selectable()
+            .filter(feedstocks__in=feedstocks)
+            .values("geodataset")
         )
 
     def compatible_geodatasets(self, queryset=None):
@@ -481,7 +496,7 @@ class Scenario(NamedUserCreatedObject):
 
         geodatasets = self.compatible_geodatasets(geodatasets)
 
-        return InventoryAlgorithm.objects.filter(
+        return InventoryAlgorithm.selectable().filter(
             feedstocks__in=feedstocks, geodataset__in=geodatasets
         )
 
@@ -498,12 +513,12 @@ class Scenario(NamedUserCreatedObject):
         ):
             return InventoryAlgorithm.objects.none()
         else:
-            return InventoryAlgorithm.objects.filter(
+            return InventoryAlgorithm.selectable().filter(
                 feedstocks=feedstock, geodataset=geodataset
             )
 
     def default_inventory_algorithms(self):
-        return InventoryAlgorithm.objects.filter(
+        return InventoryAlgorithm.selectable().filter(
             geodataset__in=self.compatible_geodatasets(), default=True
         )
 
@@ -540,7 +555,8 @@ class Scenario(NamedUserCreatedObject):
         parameter values are given, the algorithm will be added with default values.
         """
 
-        if feedstock not in self.available_feedstocks():
+        available = self.available_inventory_algorithms(feedstock=feedstock)
+        if feedstock is None or not available.filter(pk=algorithm.pk).exists():
             raise FeedstockNotImplemented(feedstock)
 
         if custom_parameter_values:

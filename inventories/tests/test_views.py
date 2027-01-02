@@ -37,6 +37,7 @@ from ..views import (
     ScenarioGeoDataSetAutocompleteView,
     ScenarioInventoryAlgorithmAutocompleteView,
 )
+from .fixtures import PARK_METHOD, TREE_METHOD
 
 # ----------- Scenario CRUD --------------------------------------------------------------------------------------------
 # ----------------------------------------------------------------------------------------------------------------------
@@ -232,7 +233,7 @@ class ScenarioGeoDataSetAutocompleteFilterTestCase(TestCase):
             name="AC Dataset", region=cls.region, publication_status="published"
         )
         cls.algorithm = InventoryAlgorithm.objects.create(
-            name="AC Algorithm", geodataset=cls.geodataset
+            name="AC Algorithm", geodataset=cls.geodataset, **TREE_METHOD
         )
         cls.algorithm.feedstocks.add(cls.target_material)
 
@@ -395,10 +396,10 @@ class GeoDatasetFunctionsAPITestCase(TestCase):
             name="FN Scenario", region=self.region, owner=self.user
         )
         used = InventoryAlgorithm.objects.create(
-            name="FN used", geodataset=self.point_dataset
+            name="FN used", geodataset=self.point_dataset, **TREE_METHOD
         )
         unused = InventoryAlgorithm.objects.create(
-            name="FN unused", geodataset=self.point_dataset
+            name="FN unused", geodataset=self.point_dataset, **PARK_METHOD
         )
         for algorithm in (used, unused):
             algorithm.feedstocks.add(material)
@@ -418,6 +419,34 @@ class GeoDatasetFunctionsAPITestCase(TestCase):
         )
         names = [algorithm["name"] for algorithm in response.json()["algorithms"]]
         self.assertEqual(names, [str(unused)])
+
+    def test_only_installed_methods_are_offered_including_moved_methods(self):
+        from inventories.providers import installed_providers
+
+        trees = InventoryAlgorithm.objects.create(
+            name="Trees", geodataset=self.point_dataset, **TREE_METHOD
+        )
+        parks = InventoryAlgorithm.objects.create(
+            name="Parks", geodataset=self.point_dataset, **PARK_METHOD
+        )
+        disabled = InventoryAlgorithm.objects.create(
+            name="Disabled",
+            geodataset=self.point_dataset,
+            source_module="disabled.inventory.algorithms",
+            function_name="other_production",
+        )
+
+        def offered_methods():
+            return [
+                item["id"]
+                for item in self._get(self.point_dataset).json()["algorithms"]
+            ]
+
+        self.assertCountEqual(offered_methods(), [trees.pk, parks.pk])
+        installed = [p for p in installed_providers() if p.module != parks.module_path]
+        with patch("inventories.models.installed_providers", return_value=installed):
+            self.assertEqual(offered_methods(), [trees.pk])
+        self.assertTrue(InventoryAlgorithm.objects.filter(pk=disabled.pk).exists())
 
     def test_response_includes_labels(self):
         response = self._get(self.point_dataset)
@@ -1304,7 +1333,7 @@ class ScenarioAddAlgorithmAuthBypassTests(TestCase):
             name="G", owner=cls.owner_a, region=region
         )
         cls.algorithm = InventoryAlgorithm.objects.create(
-            name="A", geodataset=geodataset
+            name="A", geodataset=geodataset, **TREE_METHOD
         )
 
     def test_post_uses_url_pk_not_body_scenario(self):
@@ -1374,7 +1403,7 @@ class ScenarioCustomParameterValueTests(TestCase):
             name="G", owner=cls.owner, region=region
         )
         cls.algorithm = InventoryAlgorithm.objects.create(
-            name="A", geodataset=cls.geodataset
+            name="A", geodataset=cls.geodataset, **TREE_METHOD
         )
         cls.algorithm.feedstocks.add(material)
 
@@ -2028,7 +2057,7 @@ class ScenarioConfigurationObjectLookupTests(TestCase):
             name="G", owner=cls.owner, region=cls.region
         )
         cls.algorithm = InventoryAlgorithm.objects.create(
-            name="A", geodataset=cls.geodataset
+            name="A", geodataset=cls.geodataset, **TREE_METHOD
         )
         cls.algorithm.feedstocks.add(cls.material)
         cls.parameter = InventoryAlgorithmParameter.objects.create(
@@ -2076,6 +2105,20 @@ class ScenarioConfigurationObjectLookupTests(TestCase):
         )
 
     # --- ScenarioAddInventoryAlgorithmView ---
+
+    def test_disabled_provider_cannot_be_selected_when_adding_or_updating(self):
+        disabled = InventoryAlgorithm.objects.create(
+            name="Disabled",
+            geodataset=self.geodataset,
+            source_module="disabled.inventory.algorithms",
+            function_name="other_production",
+        )
+        disabled.feedstocks.add(self.feedstock)
+        payload = {"feedstock": self.feedstock.pk, "inventory_algorithm": disabled.pk}
+        for url in (self.add_url(), self.update_url()):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.post(url, payload).status_code, 404)
+        self.assertFalse(self.scenario.configuration().exists())
 
     def test_add_view_missing_scenario_returns_404(self):
         url = reverse("scenario-add-configuration", kwargs={"pk": 999999})
@@ -2983,7 +3026,7 @@ class ScenarioConfigurationPrivateFeedstockTests(TestCase):
             publication_status="published",
         )
         cls.algorithm = InventoryAlgorithm.objects.create(
-            name="PF Algorithm", geodataset=cls.geodataset
+            name="PF Algorithm", geodataset=cls.geodataset, **TREE_METHOD
         )
         # Even when the private material is already linked to the shared
         # algorithm, the scenario owner must not be able to reference it.

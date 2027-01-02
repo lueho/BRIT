@@ -27,6 +27,7 @@ from ..models import (
     Scenario,
     ScenarioInventoryConfiguration,
 )
+from .fixtures import PARK_METHOD, TREE_METHOD
 
 
 def _events_for(obj):
@@ -67,7 +68,7 @@ class ScenarioConfigFixtures:
             publication_status="published",
         )
         cls.algorithm = InventoryAlgorithm.objects.create(
-            name="GW Algorithm", geodataset=cls.geodataset
+            name="GW Algorithm", geodataset=cls.geodataset, **TREE_METHOD
         )
         cls.algorithm.feedstocks.add(cls.feedstock)
 
@@ -149,7 +150,7 @@ class ScenarioAlgorithmConfigurationUpdateBoundaryTestCase(
         cls.make_config(cls.owner)
         cls.config = cls.config_row()
         cls.new_algorithm = InventoryAlgorithm.objects.create(
-            name="GW New Algorithm", geodataset=cls.geodataset
+            name="GW New Algorithm", geodataset=cls.geodataset, **PARK_METHOD
         )
         cls.new_algorithm.feedstocks.add(cls.feedstock)
         cls.owner.user_permissions.add(

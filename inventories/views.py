@@ -753,7 +753,7 @@ class ScenarioAddInventoryAlgorithmView(
         algorithm = _get_posted_object_or_404(
             InventoryAlgorithm,
             ref or None,
-            queryset=InventoryAlgorithm.objects.exclude(
+            queryset=InventoryAlgorithm.selectable().exclude(
                 source_module=GENERIC_MODULE_PATH
             ),
         )
@@ -926,7 +926,9 @@ class ScenarioAlgorithmConfigurationUpdateView(
         )
         feedstock = _posted_feedstock(request)
         new_algorithm = _get_posted_object_or_404(
-            InventoryAlgorithm, request.POST.get("inventory_algorithm")
+            InventoryAlgorithm,
+            request.POST.get("inventory_algorithm"),
+            queryset=InventoryAlgorithm.selectable(),
         )
         try:
             sample_series = _posted_sample_series(request, feedstock)
@@ -1069,7 +1071,7 @@ class ScenarioInventoryAlgorithmAutocompleteView(InventoryAlgorithmAutocompleteV
         except (Material.DoesNotExist, GeoDataset.DoesNotExist):
             return InventoryAlgorithm.objects.none()
 
-        return InventoryAlgorithm.objects.filter(
+        return InventoryAlgorithm.selectable().filter(
             feedstocks=feedstock,
             geodataset=geodataset,
         )
@@ -1143,8 +1145,10 @@ class GeoDatasetFunctionsAPIView(LoginRequiredMixin, APIView):
 
         # Generic count and area inventories are streams now; their former
         # algorithm records are no longer offered.
-        algorithms = InventoryAlgorithm.objects.filter(geodataset=geodataset).exclude(
-            source_module=GENERIC_MODULE_PATH
+        algorithms = (
+            InventoryAlgorithm.selectable()
+            .filter(geodataset=geodataset)
+            .exclude(source_module=GENERIC_MODULE_PATH)
         )
         feedstock_id = request.query_params.get("feedstock")
         if feedstock_id:
