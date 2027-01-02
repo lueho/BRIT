@@ -1,5 +1,6 @@
 import os
 import ssl
+from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -69,6 +70,10 @@ INSTALLED_APPS = [
     "django.forms",
     "django_filters",
 ]
+
+# The optional Geo Sankey wheel supplies a Django template and its static assets.
+if find_spec("geo_sankey") is not None:
+    INSTALLED_APPS.append("geo_sankey")
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",

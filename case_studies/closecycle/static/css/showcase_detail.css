@@ -59,6 +59,10 @@
   height: 100%;
 }
 
+.csd .geo-sankey {
+  height: clamp(32rem, calc(100dvh - 14rem), 60rem);
+}
+
 .csd-flow {
   display: flex;
   align-items: stretch;
