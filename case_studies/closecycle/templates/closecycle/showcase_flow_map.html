@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}
+  BRIT | {{ scenario.name }} | Grass flows
+{% endblock title %}
+{% block style_sheets %}
+  {{ block.super }}
+  <link href="{% static 'css/sample_detail_v2.min.css' %}" rel="stylesheet">
+  <link href="{% static 'css/showcase_detail.min.css' %}" rel="stylesheet">
+{% endblock style_sheets %}
+{% block content %}
+  <div class="sdv2 csd">
+    <header class="csd-hero pt-3 mb-3">
+      <div>
+        <h1 class="sdv2-hero-title">{{ scenario.name }}</h1>
+        {% if network %}
+          <p class="mb-0 mt-1">
+            Estimated supply to the {{ object.code|default:"BRIT" }} showcase point is
+            <strong>{{ total|floatformat:1 }} Mg</strong> of dry matter per year.
+          </p>
+        {% endif %}
+      </div>
+      <nav class="csd-hero-actions" aria-label="Related pages">
+        <a class="sdv2-btn" href="{% url 'showcase-detail' object.pk %}#scenarios">
+          <i class="fas fa-arrow-left" aria-hidden="true"></i> Showcase
+        </a>
+        <a class="sdv2-btn" href="{% url 'scenario-result' scenario.pk %}">
+          <i class="fas fa-chart-column" aria-hidden="true"></i> Results
+        </a>
+      </nav>
+    </header>
+    {% if network %}
+      {% if map_options %}
+        {% include "geo_sankey/map.html" with network=network options=map_options map_id="grass-flows" only %}
+      {% endif %}
+      <details class="sdv2-section-panel mt-3"{% if not map_options %} open{% endif %}>
+        <summary class="fw-semibold">Dry matter by grassland parcel</summary>
+        <table class="table mt-2 mb-0">
+          <thead>
+            <tr>
+              <th scope="col">Parcel</th>
+              <th scope="col" class="text-end">Annual supply ({{ network.unit }})</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for link in network.links %}
+              <tr>
+                <th scope="row">{{ link.source }}</th>
+                <td class="text-end">{{ link.value|floatformat:"-4" }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </details>
+    {% else %}
+      <p class="sdv2-section-panel">No grassland parcels with positive dry matter supply are available.</p>
+    {% endif %}
+  </div>
+{% endblock content %}

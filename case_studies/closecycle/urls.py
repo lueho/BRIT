@@ -5,6 +5,7 @@ from .views import (
     ShowcaseAutocompleteView,
     ShowcaseCreateView,
     ShowcaseDetailView,
+    ShowcaseFlowMapView,
     ShowcaseModalDeleteView,
     ShowcasePrivateFilterView,
     ShowcasePublishedListView,
@@ -27,6 +28,11 @@ urlpatterns = [
     ),
     path("showcases/create/", ShowcaseCreateView.as_view(), name="showcase-create"),
     path("showcases/<int:pk>/", ShowcaseDetailView.as_view(), name="showcase-detail"),
+    path(
+        "showcases/<int:pk>/flows/<int:layer_pk>/",
+        ShowcaseFlowMapView.as_view(),
+        name="showcase-flow-map",
+    ),
     path(
         "showcases/<int:pk>/update/",
         ShowcaseUpdateView.as_view(),

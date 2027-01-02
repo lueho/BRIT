@@ -1,8 +1,13 @@
 import re
 from collections import defaultdict
+from math import fsum
 
+from django.apps import apps
 from django.db.models import F
 from django.http import HttpResponseRedirect
+from django.shortcuts import get_object_or_404
+from django.utils.decorators import method_decorator
+from django.views.decorators.cache import never_cache
 
 from inventories.models import ScenarioStatus
 from layer_manager.models import LayerAggregatedValue
@@ -21,6 +26,7 @@ from utils.object_management.views import (
 )
 
 from .filters import COUNTRY_CHOICES, ShowcaseFilterSet
+from .flows import grass_flow_layers, grass_flow_network, sotasen_map_options
 from .forms import (
     ShowcaseMaterialInline,
     ShowcaseModelForm,
@@ -163,6 +169,29 @@ class ShowcaseDetailView(MapMixin, UserCreatedObjectDetailView):
         return context
 
 
+@method_decorator(never_cache, name="dispatch")
+class ShowcaseFlowMapView(UserCreatedObjectDetailView):
+    """Show the grass supply of a visible, evaluated showcase scenario."""
+
+    model = Showcase
+    template_name = "closecycle/showcase_flow_map.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        scenarios = self.object.visible_scenarios(self.request.user)
+        layer = get_object_or_404(
+            grass_flow_layers(scenarios).select_related("scenario"),
+            pk=self.kwargs["layer_pk"],
+        )
+        network = grass_flow_network(self.object, layer)
+        context.update(scenario=layer.scenario, network=network)
+        if network:
+            context["total"] = fsum(link["value"] for link in network["links"])
+            if apps.is_installed("geo_sankey"):
+                context["map_options"] = sotasen_map_options()
+        return context
+
+
 class ShowcaseReviewItemDetailView(ReviewItemDetailView):
     """Render showcase moderation with the complete showcase detail context."""
 
@@ -243,6 +272,9 @@ def scenario_cards(scenarios):
     )
     for value in values.annotate(scenario_id=F("layer__scenario_id")):
         results[value.scenario_id].append(value)
+    flow_layers = defaultdict(list)
+    for layer in grass_flow_layers(evaluated).select_related("feedstock"):
+        flow_layers[layer.scenario_id].append(layer)
     cards = []
     for scenario in scenarios:
         values = results.get(scenario.pk, [])
@@ -251,6 +283,7 @@ def scenario_cards(scenarios):
                 "scenario": scenario,
                 "status": statuses.get(scenario.pk),
                 "evaluated": scenario.pk in evaluated,
+                "flow_layers": flow_layers[scenario.pk],
                 "several_layers": len({value.layer_id for value in values}) > 1,
                 "results": values[:HEADLINE_RESULT_LIMIT],
                 "more_results": max(len(values) - HEADLINE_RESULT_LIMIT, 0),

@@ -243,6 +243,12 @@
                            href="{% url 'scenario-result' card.scenario.pk %}">
                           <i class="fas fa-chart-column" aria-hidden="true"></i> Show results
                         </a>
+                        {% for layer in card.flow_layers %}
+                          <a class="sdv2-btn"
+                             href="{% url 'showcase-flow-map' object.pk layer.pk %}">
+                            <i class="fas fa-route" aria-hidden="true"></i> Grass flows{% if card.flow_layers|length > 1 %} · {{ layer.feedstock.name }}{% endif %}
+                          </a>
+                        {% endfor %}
                       {% endif %}
                       <a class="sdv2-btn"
                          href="{% url 'scenario-detail' card.scenario.pk %}">Scenario setup</a>
