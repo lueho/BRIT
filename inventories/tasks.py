@@ -17,13 +17,13 @@ from brit.celery import app
 from inventories.models import (
     InventoryAlgorithm,
     InventoryStream,
+    Layer,
     RunningTask,
     ScenarioStatus,
     is_backend_task_active,
     is_current_inventory_run,
     locked_scenario_evaluation,
 )
-from layer_manager.models import Layer
 from materials.models import Material, SampleSeries
 
 logger = logging.getLogger(__name__)
@@ -107,8 +107,7 @@ def start_inventory_run(scenario_id, task_id=None):
             return False
         # Do not remove any markers until every claim guard has passed.
         RunningTask.objects.filter(id__in=[task.id for task in running_tasks]).delete()
-        for layer in Layer.all_objects.filter(scenario_id=scenario_id, staged=True):
-            layer.delete()
+        Layer.all_objects.filter(scenario_id=scenario_id, staged=True).delete()
         new_run_id = uuid.uuid4()
         _set_running(scenario_status, new_run_id)
         if task_id is None:
@@ -184,8 +183,7 @@ def run_inventory(scenario_id, run_id):
             if running_tasks:
                 # A duplicate launch of this generation never relaunches the chord.
                 return None
-            for layer in Layer.all_objects.filter(scenario_id=scenario_id, staged=True):
-                layer.delete()
+            Layer.all_objects.filter(scenario_id=scenario_id, staged=True).delete()
             execution_plan = scenario.inventory_execution_plan()
             streams = scenario.stream_execution_plan()
             signatures = []
@@ -413,7 +411,6 @@ def settle_failed_inventory_run(scenario_id, run_id):
         if not _header_tasks_ready(run_tasks, run_id):
             return
         RunningTask.objects.filter(id__in=[task.id for task in run_tasks]).delete()
-        for layer in Layer.all_objects.filter(
+        Layer.all_objects.filter(
             scenario_id=scenario_id, staged=True, run_id=run_id
-        ):
-            layer.delete()
+        ).delete()

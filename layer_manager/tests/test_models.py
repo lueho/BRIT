@@ -1,413 +1,514 @@
-from django.apps import apps
-from django.contrib.gis.geos import GEOSGeometry, MultiPolygon, Point, Polygon
-from django.db import IntegrityError, connection, transaction
-from django.db.models.deletion import ProtectedError
-from django.db.models.query import QuerySet
-from django.test import TestCase
+"""Keep the retired app's upgrade covered on a disposable PostGIS database."""
 
-from distributions.models import TemporalDistribution, Timestep
-from inventories.models import InventoryAlgorithm, Scenario
-from layer_manager.models import (
-    DistributionSet,
-    DistributionShare,
-    Layer,
-    LayerAggregatedDistribution,
-    LayerField,
-)
-from maps.models import Catchment, GeoDataset, Region
-from materials.models import Material, MaterialComponent
-from sources.urban_green_spaces.models import HamburgGreenAreas
+from uuid import uuid4
+
+from django.db.migrations.exceptions import IrreversibleError
+from django.db.migrations.executor import MigrationExecutor
+
+from brit.tests.test_schema_only_bootstrap import ControlledDatabaseBootstrapBase
+from inventories.evaluations import ScenarioResult
+from inventories.models import Layer, Scenario
+from materials.models import MaterialComponent
 
 
-class LayerTestCase(TestCase):
-    @classmethod
-    def setUpTestData(cls):
-        Point(12, 34)
-        region = Region.objects.create(name="Test Region")
-        catchment = Catchment.objects.create(name="Test Catchment", region=region)
-        Scenario.objects.create(
-            name="Test Scenario", region=region, catchment=catchment
+def _legacy_scenario(db):
+    executor = MigrationExecutor(db)
+    targets = [
+        node
+        for node in executor.loader.graph.leaf_nodes()
+        if node[0] not in {"inventories", "layer_manager"}
+    ] + [
+        ("inventories", "0015_step2_factors_lookups_profiles_templates"),
+        ("layer_manager", "0008_aggregated_value_unit_length"),
+    ]
+    executor.migrate(targets)
+    apps = executor.loader.project_state(targets).apps
+    owner = apps.get_model("auth", "User").objects.create(username="upgrade")
+    region = apps.get_model("maps", "Region").objects.create(name="Region", owner=owner)
+    scenario = apps.get_model("inventories", "Scenario").objects.create(
+        name="Scenario", region=region, owner=owner
+    )
+    material = apps.get_model("materials", "Material").objects.create(
+        name="Wood", owner=owner
+    )
+    return apps, targets, scenario, material
+
+
+class DeletedSeriesUpgradeTests(ControlledDatabaseBootstrapBase):
+    def test_deleted_series_key_requires_matching_legacy_metadata(self):
+        db = self._controlled_database()
+        apps, _, scenario, material = _legacy_scenario(db)
+        dataset = apps.get_model("maps", "GeoDataset").objects.create(
+            name="Parks", region=scenario.region, owner=scenario.owner
         )
-
-        geodataset = GeoDataset.objects.create(name="Test Geodataset", region=region)
-
-        Material.objects.create(name="Test Feedstock")
-
-        InventoryAlgorithm.objects.create(
-            name="Average Point Yield",
-            function_name="avg_point_yield",
-            geodataset=geodataset,
+        algorithm = apps.get_model("inventories", "InventoryAlgorithm").objects.create(
+            name="Parks", function_name="hamburg_park_production", geodataset=dataset
         )
-
-        InventoryAlgorithm.objects.create(
-            name="Average Area Yield",
-            function_name="avg_area_yield",
-            geodataset=geodataset,
+        series = apps.get_model("materials", "SampleSeries").objects.create(
+            pk=material.pk + 10,
+            name="Old samples",
+            material=material,
+            owner=scenario.owner,
         )
-
-        HamburgGreenAreas.objects.create(
-            geom=MultiPolygon(
-                [
-                    Polygon(((0, 0), (0, 1), (1, 1), (0, 0))),
-                    Polygon(((1, 1), (1, 2), (2, 2), (1, 1))),
-                ]
-            )
-        )
-        cls.scenario = Scenario.objects.get(name="Test Scenario")
-        cls.feedstock_sample_series = Material.objects.get(name="Test Feedstock")
-
-        cls.testkwargs = {
-            "name": "test name",
-            "scenario": cls.scenario,
-            "algorithm": InventoryAlgorithm.objects.get(
-                function_name="avg_point_yield"
-            ),
-            "geom_type": "Point",
-            "table_name": "test_table_name",
-            "feedstock": cls.feedstock_sample_series,
-        }
-        cls.fields = {"field1": "float", "field2": "int"}
-
-    def test_update_or_create_feature_collection(self):
-        kwargs = self.testkwargs
-        layer = Layer.objects.create(**kwargs)
-        layer.add_layer_fields(self.fields)
-        feature_collection = layer.update_or_create_feature_collection()
-        feature_table_fields = [field.name for field in feature_collection._meta.fields]
-        for field in self.fields:
-            self.assertIn(field, feature_table_fields)
-        self.assertEqual(
-            feature_collection._meta.db_table, self.testkwargs["table_name"]
-        )
-
-    def test_create_feature_table(self):
-        kwargs = self.testkwargs
-        layer = Layer.objects.create(**kwargs)
-        layer.add_layer_fields(self.fields)
-        layer.update_or_create_feature_collection()
-        layer.create_feature_table()
-
-    def test_create_or_replace(self):
-        results = {
-            "avg_area_yield": {
-                "aggregated_values": [
-                    {"name": "Total production", "value": 10000, "unit": "kg"}
-                ],
-                "features": [],
-            }
-        }
-        areas = HamburgGreenAreas.objects.all()
-        for area in areas:
-            results["avg_area_yield"]["features"].append(
-                {"geom": area.geom, "yield": 12.5}
-            )
-
-        # Test creation of completely new layer
-        algorithm = InventoryAlgorithm.objects.get(function_name="avg_area_yield")
-        layer, feature_collection = Layer.objects.create_or_replace(
-            name="new layer",
-            scenario=self.scenario,
-            feedstock=self.feedstock_sample_series,
+        key = f"result_of_scenario_{scenario.pk}_algorithm_{algorithm.pk}_feedstock_{series.pk}_alt"
+        layer = apps.get_model("layer_manager", "Layer").objects.create(
+            name=algorithm.function_name,
+            scenario=scenario,
             algorithm=algorithm,
-            results=results["avg_area_yield"],
+            feedstock=material,
+            geom_type="MultiPolygon",
+            table_name=key,
         )
-
-        # Is the table name generated correctly?
-        self.assertEqual(
-            layer.table_name,
-            f"result_of_scenario_{self.scenario.id}_algorithm_{algorithm.id}_feedstock_{self.feedstock_sample_series.id}",
-        )
-        # Have all fields been created correctly?
-        stored_fields = {}
-        for field in layer.layer_fields.all():
-            stored_fields[field.field_name] = field.data_type
-        expected_fields = {"yield": "float"}
-        self.assertDictEqual(stored_fields, expected_fields)
-        # Was the new table created in the database?
-        table_name = f"result_of_scenario_{self.scenario.id}_algorithm_{algorithm.id}_feedstock_{self.feedstock_sample_series.id}"
-        with connection.cursor() as cursor:
-            cursor.execute(f"SELECT to_regclass('{table_name}')")
-            self.assertTrue(cursor.fetchone()[0])
-        # Was the model registered in the app?
-        self.assertTrue(apps.all_models["layer_manager"][table_name])
-        del apps.all_models["layer_manager"][table_name]
-
-        # Test creation of layer that already exists but has equal shape
-
-        Layer.objects.create_or_replace(
-            name="second new layer",
-            scenario=self.scenario,
-            feedstock=self.feedstock_sample_series,
-            algorithm=algorithm,
-            results=results["avg_area_yield"],
-        )
-        del apps.all_models["layer_manager"][table_name]
-
-    def test_staged_layer_replaces_live_layer_only_when_published(self):
-        algorithm = InventoryAlgorithm.objects.get(function_name="avg_area_yield")
-        geom = HamburgGreenAreas.objects.first().geom
-
-        def results(value):
-            return {
-                "aggregated_values": [
-                    {"name": "Total production", "value": value, "unit": "kg"}
-                ],
-                "features": [{"geom": geom, "yield": value}],
-            }
-
-        layer_kwargs = {
-            "name": "layer",
-            "scenario": self.scenario,
-            "feedstock": self.feedstock_sample_series,
-            "algorithm": algorithm,
-        }
-        live_layer, _ = Layer.objects.create_or_replace(
-            results=results(1.0), **layer_kwargs
-        )
-        staged_layer, _ = Layer.objects.create_or_replace(
-            results=results(2.0), staged=True, **layer_kwargs
-        )
-
-        self.assertNotEqual(staged_layer.table_name, live_layer.table_name)
-        self.assertEqual(list(self.scenario.layer_set.all()), [live_layer])
-        self.assertEqual(
-            list(
-                live_layer.get_feature_collection().objects.values_list(
-                    "yield", flat=True
-                )
-            ),
-            [1.0],
-        )
-
-        staged_layer.publish()
-
-        self.assertEqual(list(self.scenario.layer_set.all()), [staged_layer])
-        self.assertEqual(
-            list(
-                staged_layer.get_feature_collection().objects.values_list(
-                    "yield", flat=True
-                )
-            ),
-            [2.0],
-        )
-        self.assertEqual(
-            list(staged_layer.layeraggregatedvalue_set.values_list("value", flat=True)),
-            [2.0],
-        )
-        with connection.cursor() as cursor:
-            cursor.execute(f"SELECT to_regclass('{live_layer.table_name}')")
-            self.assertIsNone(cursor.fetchone()[0])
-
-        next_layer, _ = Layer.objects.create_or_replace(
-            results=results(3.0), staged=True, **layer_kwargs
-        )
-        self.assertEqual(next_layer.table_name, live_layer.table_name)
-        next_layer.publish()
-        self.assertEqual(list(self.scenario.layer_set.all()), [next_layer])
-
-    def test_get_feature_collection(self):
-        results = {
-            "avg_area_yield": {
-                "aggregated_values": [
-                    {"name": "Total production", "value": 10000, "unit": "kg"}
-                ],
-                "features": [],
-            }
-        }
-        areas = HamburgGreenAreas.objects.all()
-        for area in areas:
-            results["avg_area_yield"]["features"].append(
-                {"geom": area.geom, "avg_yield": 12.5}
+        layer.layer_fields.create(field_name="yield_average", data_type="float")
+        with db.cursor() as cursor:
+            cursor.execute(
+                f'CREATE TABLE "{key}" (id serial PRIMARY KEY, geom geometry(MultiPolygon, 4326), '
+                "yield_average double precision)"
+            )
+            cursor.execute(
+                f'INSERT INTO "{key}" VALUES '  # noqa: S608
+                "(1, ST_Multi(ST_MakeEnvelope(1, 1, 2, 2, 4326)), 12)"
             )
 
-        algorithm = InventoryAlgorithm.objects.get(function_name="avg_area_yield")
-        Layer.objects.create_or_replace(
-            name="second layer",
-            scenario=self.scenario,
-            feedstock=self.feedstock_sample_series,
-            algorithm=algorithm,
-            results=results["avg_area_yield"],
+        def reject_unrelated_table():
+            executor = MigrationExecutor(db)
+            with self.assertRaisesRegex(ValueError, f"table for layer {layer.pk}"):
+                executor.migrate(executor.loader.graph.leaf_nodes())
+            self.assertIn(key, db.introspection.table_names())
+
+        # A surviving series is not evidence of a deleted profile.
+        reject_unrelated_table()
+        layer.sample_series = series
+        layer.save(update_fields=["sample_series"])
+        series_id = series.pk
+        series.delete()
+        layer.refresh_from_db()
+        self.assertIsNone(layer.sample_series_id)
+        other = apps.get_model("materials", "Material").objects.create(
+            pk=series_id, name="Other", owner=scenario.owner
         )
-
-        # If the model is found in registry
-        layer = Layer.objects.get(name="second layer")
-        self.assertEqual(
-            layer.table_name,
-            f"result_of_scenario_{self.scenario.id}_algorithm_{algorithm.id}_feedstock_{self.feedstock_sample_series.id}",
+        conflict = apps.get_model(
+            "inventories", "ScenarioInventoryConfiguration"
+        ).objects.create(
+            scenario=scenario,
+            feedstock=other,
+            inventory_algorithm=algorithm,
+            geodataset=dataset,
         )
-        self.assertIn(layer.table_name, apps.all_models["layer_manager"])
-        layer_model = layer.get_feature_collection()
-        self.assertIn(layer_model._meta.db_table, apps.all_models["layer_manager"])
-        layer_fields = [field.name for field in layer_model._meta.fields]
-        expected_layer_fields = ["id", "geom", "avg_yield"]
-        self.assertListEqual(layer_fields, expected_layer_fields)
+        reject_unrelated_table()
+        conflict.delete()
+        layer.run_id = uuid4()
+        layer.save(update_fields=["run_id"])
+        reject_unrelated_table()
+        layer.run_id = None
+        layer.geom_type = "Point"
+        layer.save(update_fields=["run_id", "geom_type"])
+        reject_unrelated_table()
+        layer.geom_type = "MultiPolygon"
+        layer.save(update_fields=["geom_type"])
+        layer.layer_fields.update(field_name="other")
+        reject_unrelated_table()
+        layer.layer_fields.update(field_name="yield_average")
 
-        # If the model is not registered and needs to be recreated
-        del apps.all_models["layer_manager"][
-            f"result_of_scenario_{self.scenario.id}_algorithm_{algorithm.id}_feedstock_{self.feedstock_sample_series.id}"
-        ]
-        recreated_model = Layer.objects.get(
-            name="second layer"
-        ).get_feature_collection()
-        layer_fields = [field.name for field in recreated_model._meta.fields]
-        expected_layer_fields = ["id", "geom", "avg_yield"]
-        self.assertListEqual(layer_fields, expected_layer_fields)
-
-        recreated_model.objects.create(
-            geom=GEOSGeometry(
-                "MULTIPOLYGON (((10.17167457379291 53.60625338138375,"
-                "10.17167507310276 53.60625067078598,"
-                " 10.17159493630427 53.60625228240507,"
-                " 10.17167457379291 53.60625338138375)))"
-            ),
-            avg_yield=12.5,
-        )
-        table_name = f"result_of_scenario_{self.scenario.id}_algorithm_{algorithm.id}_feedstock_{self.feedstock_sample_series.id}"
-        query = f"""
-            -- noinspection SqlResolve
-            SELECT avg_yield FROM {table_name}
-        """
-
-        with connection.cursor() as cursor:
-            cursor.execute(query)
-            features = cursor.fetchall()
-
-        self.assertEqual(features[1][0], 12.5)
-
-    def test_is_defined_by(self):
-        kwargs = {
-            "table_name": "test_table",
-            "geom_type": "point",
-            "feedstock": self.feedstock_sample_series,
-            "scenario": self.scenario,
-            "algorithm": InventoryAlgorithm.objects.get(name="Average Point Yield"),
-        }
-        layer = Layer.objects.create(**kwargs)
-
-        field_definitions = {"field1": "float", "field2": "int"}
-        for field_name, data_type in field_definitions.items():
-            layer.layer_fields.add(
-                LayerField.objects.create(field_name=field_name, data_type=data_type)
-            )
-
-        kwargs["fields"] = field_definitions
-        self.assertTrue(layer.is_defined_by(**kwargs))
+        executor = MigrationExecutor(db)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+        migrated = Layer.objects.get(pk=layer.pk)
+        self.assertEqual(migrated.table_name, key)
+        self.assertIsNone(migrated.sample_series_id)
+        self.assertEqual(migrated.feedstock_id, material.pk)
+        self.assertEqual(migrated.features.get().amount, 12)
+        self.assertNotIn(key, db.introspection.table_names())
 
 
-class LayerFieldUniquenessTestCase(TestCase):
-    def test_field_name_and_data_type_pair_is_unique(self):
-        LayerField.objects.create(field_name="value", data_type="float")
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            LayerField.objects.create(field_name="value", data_type="float")
-
-    def test_same_field_name_with_other_data_type_is_allowed(self):
-        LayerField.objects.create(field_name="value", data_type="float")
-        LayerField.objects.create(field_name="value", data_type="int")
-        self.assertEqual(LayerField.objects.filter(field_name="value").count(), 2)
-
-
-class LayerAggregatedDistributionTestCase(TestCase):
-    @classmethod
-    def setUpTestData(cls):
-        cls.component = MaterialComponent.objects.default()
-        cls.timestep = Timestep.objects.default()
-        cls.distribution = TemporalDistribution.objects.default()
-        cls.aggregated_distribution = LayerAggregatedDistribution.objects.create(
-            name="Test distribution", distribution=cls.distribution
-        )
-        cls.distribution_set = DistributionSet.objects.create(
-            aggregated_distribution=cls.aggregated_distribution,
-            timestep=cls.timestep,
-        )
-        cls.share = DistributionShare.objects.create(
-            distribution_set=cls.distribution_set,
-            component=cls.component,
-            average=1.23,
-            standard_deviation=0.02,
-        )
-
-    def test_shares(self):
-        shares = self.aggregated_distribution.shares
-        self.assertIsInstance(shares, QuerySet)
-        self.assertEqual(shares.count(), 1)
-        share = shares.first()
-        self.assertEqual(share.average, 1.23)
-
-    def test_components(self):
-        components = self.aggregated_distribution.components
-        self.assertIsInstance(components, QuerySet)
-        self.assertEqual(components.count(), 1)
-        component = components.first()
-        self.assertEqual(component.name, self.component.name)
-
-    def test_serialized(self):
-        expected = [
-            {
-                "label": self.component.name,
-                "data": {"Average": self.share.average},
-                "unit": "Mg/a",
-            }
-        ]
-        self.assertListEqual(expected, self.aggregated_distribution.serialized)
-
-    def test_serialized_does_not_swallow_multiple_objects_returned(self):
-        """#215: MultipleObjectsReturned must not be silently caught."""
-        DistributionShare.objects.create(
-            distribution_set=self.distribution_set,
-            component=self.component,
-            average=4.56,
-            standard_deviation=0.01,
-        )
-        with self.assertRaises(DistributionShare.MultipleObjectsReturned):
-            _ = self.aggregated_distribution.serialized
-
-
-class LayerAlgorithmDeletionProtectionTests(TestCase):
-    """A stored result layer alone protects its algorithm from deletion,
-    whether the layer is live or staged."""
-
-    def setUp(self):
-        self.region = Region.objects.create(name="Layer Protection Region")
-        self.geodataset = GeoDataset.objects.create(
-            name="Layer Protection Dataset", region=self.region
-        )
-        self.feedstock = Material.objects.create(name="Layer Protection Feedstock")
-        self.scenario = Scenario.objects.create(
-            name="Layer Protection Scenario", region=self.region
-        )
-        self.algorithm = InventoryAlgorithm.objects.create(
-            name="Layer Used Algorithm",
-            function_name="layer_used_algo",
-            geodataset=self.geodataset,
-        )
-
-    def _create_layer(self, staged):
-        return Layer.objects.create(
-            name="protected layer",
-            scenario=self.scenario,
-            feedstock=self.feedstock,
-            algorithm=self.algorithm,
+class SeasonalUpgradeTests(ControlledDatabaseBootstrapBase):
+    def test_summary_distinguishes_placeholder_from_recorded_uncertainty(self):
+        db = self._controlled_database()
+        apps, _, scenario, material = _legacy_scenario(db)
+        calendar = apps.get_model(
+            "distributions", "TemporalDistribution"
+        ).objects.create(name="Harvest", owner=scenario.owner)
+        layer = apps.get_model("layer_manager", "Layer").objects.create(
+            name="Harvest",
+            scenario=scenario,
+            feedstock=material,
             geom_type="Point",
-            table_name=f"protected_layer_{staged}",
-            staged=staged,
+            table_name=f"result_of_scenario_{scenario.pk}_stream_1",
+        )
+        apps.get_model("layer_manager", "LayerAggregatedValue").objects.create(
+            layer=layer, name="Total production", value=250, unit="kg/year"
+        )
+        distribution = apps.get_model(
+            "layer_manager", "LayerAggregatedDistribution"
+        ).objects.create(layer=layer, name="Seasonal production", distribution=calendar)
+        component = apps.get_model("materials", "MaterialComponent").objects.create(
+            name="Wood fraction", type="component", owner=scenario.owner
+        )
+        for name, deviation in (("Spring", 0), ("Autumn", 2)):
+            step = apps.get_model("distributions", "Timestep").objects.create(
+                name=name, distribution=calendar, owner=scenario.owner
+            )
+            group = apps.get_model("layer_manager", "DistributionSet").objects.create(
+                aggregated_distribution=distribution, timestep=step
+            )
+            apps.get_model("layer_manager", "DistributionShare").objects.create(
+                distribution_set=group,
+                component=component,
+                average=125,
+                standard_deviation=deviation,
+            )
+        executor = MigrationExecutor(db)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+        MaterialComponent.objects.get(pk=component.pk).delete()
+        summary = ScenarioResult(Scenario.objects.get(pk=scenario.pk)).summary_dict()
+        self.assertEqual(
+            {
+                step["name"]: step["composition"]["materials"][0]["standard_deviation"]
+                for step in summary["timesteps"]
+            },
+            {"Spring": None, "Autumn": 0.002},
+        )
+        for step in summary["timesteps"]:
+            share = step["composition"]["materials"][0]
+            self.assertEqual(share["component_id"], component.pk)
+            self.assertEqual(share["component"], component.name)
+
+
+class ResultUpgradeTests(ControlledDatabaseBootstrapBase):
+    def _converted_stream(self, apps, db, scenario, material, dataset):
+        # The generic-to-stream conversion re-attached the live layer without
+        # renaming its original algorithm table.
+        algorithm = apps.get_model("inventories", "InventoryAlgorithm").objects.create(
+            name="Count",
+            source_module="inventories.algorithms",
+            function_name="count_based_production",
+            geodataset=dataset,
+        )
+        stream = apps.get_model("inventories", "InventoryStream").objects.create(
+            scenario=scenario,
+            material=material,
+            geodataset=dataset,
+            base_kind="feature_count",
+        )
+        key = f"result_of_scenario_{scenario.pk}_algorithm_{algorithm.pk}_feedstock_{material.pk}"
+        layer = apps.get_model("layer_manager", "Layer").objects.create(
+            name=algorithm.function_name,
+            scenario=scenario,
+            stream=stream,
+            feedstock=material,
+            geom_type="Point",
+            table_name=key,
+        )
+        with db.cursor() as cursor:
+            cursor.execute(
+                f'CREATE TABLE "{key}" (id serial PRIMARY KEY, geom geometry(Point, 4326), '
+                "production double precision)"
+            )
+            cursor.execute(
+                f'INSERT INTO "{key}" VALUES '  # noqa: S608
+                "(1, ST_SetSRID(ST_Point(0, 1), 4326), 2.5)"
+            )
+        return layer
+
+    def test_existing_maps_values_and_staged_run_survive(self):
+        db = self._controlled_database()
+        apps, targets, scenario, material = _legacy_scenario(db)
+        owner, region = scenario.owner, scenario.region
+        stream = apps.get_model("inventories", "InventoryStream").objects.create(
+            scenario=scenario,
+            material=material,
+            base_kind="direct",
+            base_value=250,
+            base_unit="kg / year",
+        )
+        calendar = apps.get_model(
+            "distributions", "TemporalDistribution"
+        ).objects.create(name="Harvest", owner=owner)
+        timestep = apps.get_model("distributions", "Timestep").objects.create(
+            name="Autumn", distribution=calendar, owner=owner
+        )
+        legacy = apps.get_model("layer_manager", "Layer")
+        key = f"result_of_scenario_{scenario.pk}_stream_{stream.pk}"
+        run_id = uuid4()
+        for staged, table in ((False, key), (True, key + "_alt")):
+            old = legacy.objects.create(
+                name="sotasen_grass_to_protein",
+                scenario=scenario,
+                stream=stream,
+                feedstock=material,
+                geom_type="Point",
+                table_name=table,
+                staged=staged,
+                run_id=run_id,
+            )
+            with db.cursor() as cursor:
+                cursor.execute(
+                    f'CREATE TABLE "{table}" (id serial PRIMARY KEY, geom geometry(Point, 4326), '
+                    "production double precision, production_standard_deviation double precision, "
+                    "label text, count integer)"
+                )
+                if not staged:
+                    cursor.execute(
+                        f'INSERT INTO "{table}" VALUES '  # noqa: S608
+                        "(1, ST_SetSRID(ST_Point(1, 2), 4326), 250, 5, NULL, 0)"
+                    )
+                    live_pk = old.pk
+            for name, value, unit in (
+                ("Count", 1, ""),
+                ("Total production", 250, "kilograms / year"),
+                ("Total production standard deviation", 5, "kg/year"),
+            ):
+                apps.get_model("layer_manager", "LayerAggregatedValue").objects.create(
+                    layer=old, name=name, value=value, unit=unit
+                )
+            distribution = apps.get_model(
+                "layer_manager", "LayerAggregatedDistribution"
+            ).objects.create(
+                layer=old, name="Seasonal production", distribution=calendar
+            )
+            step = apps.get_model("layer_manager", "DistributionSet").objects.create(
+                aggregated_distribution=distribution, timestep=timestep
+            )
+            apps.get_model("layer_manager", "DistributionShare").objects.create(
+                distribution_set=step, average=125, standard_deviation=2
+            )
+
+        dataset = apps.get_model("maps", "GeoDataset").objects.create(
+            name="Fields", region=region, owner=owner
+        )
+        algorithm = apps.get_model("inventories", "InventoryAlgorithm").objects.create(
+            name="Grass", function_name="sotasen_grass_to_protein", geodataset=dataset
+        )
+        grass_key = f"result_of_scenario_{scenario.pk}_algorithm_{algorithm.pk}_feedstock_{material.pk}_alt"
+        grass = legacy.objects.create(
+            name="Grass",
+            scenario=scenario,
+            algorithm=algorithm,
+            feedstock=material,
+            geom_type="MultiPolygon",
+            table_name=grass_key,
+        )
+        apps.get_model("layer_manager", "LayerAggregatedValue").objects.create(
+            layer=grass,
+            name="Total production",
+            value=10,
+            unit="Mg/a",
+        )
+        with db.cursor() as cursor:
+            cursor.execute(
+                f'CREATE TABLE "{grass_key}" (id serial PRIMARY KEY, geom geometry(MultiPolygon, 4326), '
+                "dry_matter_mg_a double precision, recovered_protein_mg_a double precision)"
+            )
+            cursor.execute(
+                f'INSERT INTO "{grass_key}" VALUES '  # noqa: S608
+                "(1, ST_Multi(ST_MakeEnvelope(0, 0, 1, 1, 4326)), 10, 0.75)"
+            )
+
+        # Before the feedstock migration the key used the sample series ID.
+        series = apps.get_model("materials", "SampleSeries").objects.create(
+            pk=material.pk + 10, name="Park samples", material=material, owner=owner
+        )
+        sample = apps.get_model("materials", "Sample").objects.create(
+            name="Average", series=series, material=material, owner=owner
+        )
+        group = apps.get_model("materials", "MaterialComponentGroup").objects.create(
+            name="Macro components", owner=owner
+        )
+        wood = apps.get_model("materials", "MaterialComponent").objects.create(
+            name="Wood fraction", type="component", owner=owner
+        )
+        unit = apps.get_model("properties", "Unit").objects.create(
+            name="Fraction", owner=owner
+        )
+        apps.get_model("materials", "ComponentMeasurement").objects.create(
+            sample=sample,
+            component=wood,
+            group=group,
+            average=0.5,
+            owner=owner,
+            unit=unit,
+        )
+        other = apps.get_model("auth", "User").objects.create(username="other")
+        for author in (owner, other):
+            ambiguous = apps.get_model("materials", "MaterialComponent").objects.create(
+                name="Unclear", type="component", owner=author
+            )
+            apps.get_model("materials", "ComponentMeasurement").objects.create(
+                sample=sample,
+                component=ambiguous,
+                group=group,
+                average=0.25,
+                owner=owner,
+                unit=unit,
+            )
+        stream.sample_series = series
+        stream.composition_group = group
+        stream.save(update_fields=["sample_series", "composition_group"])
+        legacy.objects.filter(pk=live_pk).update(sample_series=series)
+        for label in (wood.name, "Unknown measurement", "Unclear"):
+            apps.get_model("layer_manager", "LayerAggregatedValue").objects.create(
+                layer_id=live_pk, name=label, value=125, unit="kg/year"
+            )
+        park_algorithm = apps.get_model(
+            "inventories", "InventoryAlgorithm"
+        ).objects.create(
+            name="Parks", function_name="hamburg_park_production", geodataset=dataset
+        )
+        park_key = f"result_of_scenario_{scenario.pk}_algorithm_{park_algorithm.pk}_feedstock_{series.pk}"
+        park = legacy.objects.create(
+            name="Parks",
+            scenario=scenario,
+            feedstock=material,
+            sample_series=series,
+            algorithm=park_algorithm,
+            geom_type="MultiPolygon",
+            table_name=park_key,
+        )
+        apps.get_model("layer_manager", "LayerAggregatedValue").objects.create(
+            layer=park, name="Total production", value=12, unit="kg"
+        )
+        with db.cursor() as cursor:
+            cursor.execute(
+                f'CREATE TABLE "{park_key}" (id serial PRIMARY KEY, geom geometry(MultiPolygon, 4326), '
+                "yield_average double precision, area double precision)"
+            )
+            cursor.execute(
+                f'INSERT INTO "{park_key}" VALUES '  # noqa: S608
+                "(1, ST_Multi(ST_MakeEnvelope(1, 1, 2, 2, 4326)), 12, 100)"
+            )
+
+        converted = self._converted_stream(apps, db, scenario, material, dataset)
+        summary = legacy.objects.create(
+            name="Deleted stream",
+            scenario=scenario,
+            feedstock=material,
+            geom_type="Point",
+            table_name=f"result_of_scenario_{scenario.pk}_stream_{converted.stream_id + 1}",
+        )
+        apps.get_model("layer_manager", "LayerAggregatedValue").objects.create(
+            layer=summary, name="Total production", value=5, unit="kg/day"
         )
 
-    def test_live_layer_alone_protects_algorithm(self):
-        layer = self._create_layer(staged=False)
-        with self.assertRaises(ProtectedError):
-            self.algorithm.delete()
-        self.assertTrue(
-            InventoryAlgorithm.objects.filter(pk=self.algorithm.pk).exists()
+        # Never take ownership of a table from another scenario. A failed
+        # attempt must also roll back all previously copied and dropped tables.
+        wrong_key = f"result_of_scenario_{scenario.pk + 1}_stream_{stream.pk}"
+        wrong = legacy.objects.create(
+            name="Mismatched key",
+            scenario=scenario,
+            feedstock=material,
+            stream=stream,
+            geom_type="Point",
+            table_name=wrong_key,
         )
-        self.assertTrue(Layer.all_objects.filter(pk=layer.pk).exists())
-        self.assertTrue(Scenario.objects.filter(pk=self.scenario.pk).exists())
+        with db.cursor() as cursor:
+            cursor.execute(
+                f'CREATE TABLE "{wrong_key}" (id serial PRIMARY KEY, geom geometry(Point, 4326))'
+            )
+        executor = MigrationExecutor(db)
+        with self.assertRaisesRegex(ValueError, f"table for layer {wrong.pk}"):
+            executor.migrate(executor.loader.graph.leaf_nodes())
+        self.assertTrue(
+            {key, key + "_alt", grass_key, wrong_key}.issubset(
+                db.introspection.table_names()
+            )
+        )
+        self.assertEqual(Layer.all_objects.count(), 0)
+        wrong.delete()
+        wrong_material_key = f"result_of_scenario_{scenario.pk}_algorithm_{park_algorithm.pk}_feedstock_{series.pk + 1}"
+        with db.cursor() as cursor:
+            cursor.execute(
+                f'CREATE TABLE "{wrong_material_key}" (id serial PRIMARY KEY, geom geometry(Point, 4326))'
+            )
+        park.table_name = wrong_material_key
+        park.save(update_fields=["table_name"])
+        executor = MigrationExecutor(db)
+        with self.assertRaisesRegex(ValueError, f"table for layer {park.pk}"):
+            executor.migrate(executor.loader.graph.leaf_nodes())
+        self.assertIn(wrong_material_key, db.introspection.table_names())
+        park.table_name = park_key
+        park.save(update_fields=["table_name"])
 
-    def test_staged_layer_alone_protects_algorithm(self):
-        layer = self._create_layer(staged=True)
-        with self.assertRaises(ProtectedError):
-            self.algorithm.delete()
-        self.assertTrue(
-            InventoryAlgorithm.objects.filter(pk=self.algorithm.pk).exists()
+        converted_stream = converted.stream
+        converted_stream.base_kind = "area"
+        converted_stream.save(update_fields=["base_kind"])
+        executor = MigrationExecutor(db)
+        with self.assertRaisesRegex(ValueError, f"table for layer {converted.pk}"):
+            executor.migrate(executor.loader.graph.leaf_nodes())
+        self.assertIn(converted.table_name, db.introspection.table_names())
+        converted_stream.base_kind = "feature_count"
+        converted_stream.save(update_fields=["base_kind"])
+
+        executor = MigrationExecutor(db)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+        self.assertIn(wrong_key, db.introspection.table_names())
+        migrated_stream = Layer.objects.get(table_name=converted.table_name)
+        self.assertEqual(migrated_stream.stream_id, converted_stream.pk)
+        self.assertIsNone(migrated_stream.algorithm_id)
+        self.assertEqual(migrated_stream.features.get().amount, 2.5)
+        self.assertNotIn(converted.table_name, db.introspection.table_names())
+        migrated_park = Layer.objects.get(table_name=park_key)
+        self.assertEqual(migrated_park.sample_series_id, series.pk)
+        self.assertEqual(migrated_park.result_values.get(kind="total").unit, "kg")
+        polygon = migrated_park.features.get()
+        self.assertEqual(polygon.amount, 12)
+        self.assertEqual(polygon.properties, {"area": 100, "yield_average": 12})
+        migrated_summary = Layer.objects.get(pk=summary.pk)
+        self.assertFalse(migrated_summary.features.exists())
+        amount = migrated_summary.result_values.get(kind="total")
+        self.assertEqual((amount.amount, amount.unit), (5, "kg/day"))
+        migrated_grass = Layer.objects.get(pk=grass.pk)
+        self.assertEqual(migrated_grass.mass_basis, "dry")
+        self.assertEqual(migrated_grass.table_name, grass_key)
+        field = migrated_grass.features.get()
+        self.assertEqual(field.amount, 10)
+        self.assertEqual(
+            field.properties, {"dry_matter_mg_a": 10, "recovered_protein_mg_a": 0.75}
         )
-        self.assertTrue(Layer.all_objects.filter(pk=layer.pk).exists())
-        self.assertTrue(Scenario.objects.filter(pk=self.scenario.pk).exists())
+        layer = Layer.objects.get(stream_id=stream.pk)
+        self.assertEqual(
+            (layer.pk, layer.table_name, layer.stream_id), (live_pk, key, stream.pk)
+        )
+        self.assertEqual(layer.mass_basis, "unspecified")
+        feature = layer.features.get()
+        self.assertEqual(feature.geom.coords, (1, 2))
+        self.assertEqual(feature.properties, {"label": None, "count": 0})
+        self.assertEqual((feature.amount, feature.standard_deviation), (0.25, 0.005))
+        total = layer.result_values.get(kind="total")
+        self.assertEqual(
+            (total.amount, total.standard_deviation, total.unit), (0.25, 0.005, "Mg/a")
+        )
+        self.assertEqual(layer.result_values.get(kind="metric", name="Count").amount, 1)
+        component = layer.result_values.get(kind="component")
+        self.assertEqual(component.component_id, wood.pk)
+        self.assertEqual((component.amount, component.unit), (0.125, "Mg/a"))
+        for name in ("Unknown measurement", "Unclear"):
+            unknown = layer.result_values.get(name=name)
+            self.assertEqual(
+                (unknown.kind, unknown.amount, unknown.unit), ("metric", 125, "kg/year")
+            )
+            self.assertIsNone(unknown.component_id)
+        share = layer.result_values.get(timestep_id=timestep.pk)
+        self.assertEqual(
+            (share.amount, share.standard_deviation, share.unit), (0.125, 0.002, "Mg/a")
+        )
+        staged = Layer.all_objects.get(staged=True)
+        self.assertEqual(staged.run_id, run_id)
+        self.assertFalse(staged.features.exists())
+        tables = db.introspection.table_names()
+        for retired in (key, key + "_alt", grass_key, park_key, "layer_manager_layer"):
+            self.assertNotIn(retired, tables)
+        staged.publish()
+        self.assertEqual(Layer.objects.get(table_name=key).pk, staged.pk)
+        next_layer = Layer.all_objects.create(
+            name="Next",
+            geom_type="Point",
+            table_name=key + "_staged",
+            scenario_id=scenario.pk,
+            feedstock_id=material.pk,
+            stream_id=stream.pk,
+            staged=True,
+        )
+        self.assertGreater(next_layer.pk, summary.pk)
+
+        with self.assertRaises(IrreversibleError):
+            MigrationExecutor(db).migrate(targets)
+        self.assertTrue(Layer.objects.get(pk=park.pk).features.exists())

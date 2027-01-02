@@ -25,29 +25,40 @@
                 <i class="fas fa-arrow-right" aria-hidden="true"></i>
                 {{ layer.method_label }}
               </h2>
-              {% if layer.geodataset %}
-                <div class="sri-inventory-dataset">Dataset: {{ layer.geodataset }}</div>
+              {% if layer.dataset_label %}
+                <div class="sri-inventory-dataset">Dataset: {{ layer.dataset_label }}</div>
               {% endif %}
+              <div class="sri-inventory-dataset">Mass basis: {{ layer.get_mass_basis_display }}</div>
             </div>
             <a class="sdv2-btn sdv2-btn-primary"
                href="{% if layer.algorithm_id %}{% url 'scenario-result-map' layer.scenario_id layer.algorithm_id layer.feedstock_id %}{% else %}{% url 'scenario-result-layer-map' layer.scenario_id layer.pk %}{% endif %}">
               <i class="fas fa-map" aria-hidden="true"></i> Show result map
             </a>
           </header>
-          {% if layer.layeraggregatedvalue_set.all %}
+          {% with aggregates=layer.aggregates %}
+          {% if aggregates %}
             <dl class="sri-kpis">
-              {% for aggregate in layer.layeraggregatedvalue_set.all %}
-                <div class="sri-kpi"><dt>{{ aggregate.name }}</dt><dd><span class="sri-kpi-value">{{ aggregate.value|amount }}</span><span class="sri-kpi-unit">{{ aggregate.unit }}</span></dd></div>
+              {% for aggregate in aggregates %}
+                <div class="sri-kpi"><dt>{{ aggregate.name }}</dt><dd><span class="sri-kpi-value">{{ aggregate.amount|amount }}</span><span class="sri-kpi-unit">{{ aggregate.unit }}</span></dd></div>
+                {% if aggregate.standard_deviation is not None %}
+                  <div class="sri-kpi"><dt>{{ aggregate.name }} standard deviation</dt><dd><span class="sri-kpi-value">{{ aggregate.standard_deviation|amount }}</span><span class="sri-kpi-unit">{{ aggregate.unit }}</span></dd></div>
+                {% endif %}
               {% endfor %}
             </dl>
           {% endif %}
+          {% endwith %}
         </section>
       {% empty %}
         <section class="sdv2-section-panel sri-muted">This scenario has no stored results.</section>
       {% endfor %}
       {% if production_units|length > 1 %}
         <section class="sdv2-section-panel sri-muted" role="status">
-          The inventories give amounts in different units ({% for unit in production_units %}{{ unit|default:"no unit" }}{% if not forloop.last %}, {% endif %}{% endfor %}), so they are not added up. Evaluate the scenario again to get every amount in mass per year.
+          The inventories give amounts in different units ({% for unit in production_units %}{{ unit|default:"no unit" }}{% if not forloop.last %}, {% endif %}{% endfor %}), so they are not added up.
+        </section>
+      {% endif %}
+      {% if mass_bases|length > 1 %}
+        <section class="sdv2-section-panel sri-muted" role="status">
+          The inventories use different mass bases, so their amounts are not added up.
         </section>
       {% endif %}
       {% if charts %}
@@ -58,7 +69,16 @@
               <div class="chart-bar">
                 <canvas id="{{ id }}"></canvas>
               </div>
-              <div id="legend-{{ id }}"></div>
+              {% if c.show_legend %}
+                <ul class="feedstock-summary-legend">
+                  {% for dataset in c.data %}
+                    <li>
+                      <span class="feedstock-summary-legend-swatch feedstock-summary-legend-swatch-{% cycle '0' '1' '2' '3' '4' '5' %}"></span>
+                      <span class="feedstock-summary-legend-label">{{ dataset.label }}</span>
+                    </li>
+                  {% endfor %}
+                </ul>
+              {% endif %}
             </section>
           {% endfor %}
         </div>
@@ -79,10 +99,8 @@
         chart["labels"],
         chart["data"],
         chart["unit"],
-        chart["show_legend"],
       );
-      const ch = new Chart(document.getElementById(id), args);
-      document.getElementById("legend-" + id).innerHTML = ch.generateLegend();
+      new Chart(document.getElementById(id), args);
     }
   </script>
 {% endblock javascript %}

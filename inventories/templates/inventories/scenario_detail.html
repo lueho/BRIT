@@ -106,6 +106,7 @@
                     {% endif %}
                   </div>
                 {% endif %}
+                <div class="sri-inventory-dataset">Mass basis: {{ stream.get_mass_basis_display }}</div>
                 {% if stream.temporal_profile %}
                   <div class="sri-inventory-dataset">
                     Temporal profile:
@@ -219,7 +220,7 @@
                   <i class="fas fa-arrow-right" aria-hidden="true"></i>
                   {{ inventory.algorithm.name }}
                 </h3>
-                <div class="sri-inventory-dataset">Dataset: {{ inventory.algorithm.geodataset }}</div>
+                <div class="sri-inventory-dataset">Dataset: {{ inventory.dataset_label }}</div>
               </div>
               {% if policy.can_edit %}
                 <div class="sri-inventory-actions">

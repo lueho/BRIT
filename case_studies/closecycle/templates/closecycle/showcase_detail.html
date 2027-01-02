@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% load static %}
+{% load custom_tags %}
 {% load leaflet_tags %}
 {% load moderation_tags %}
 {% block title %}
@@ -227,8 +228,11 @@
                               {% if card.several_layers %}<span class="csd-kpi-feedstock">{{ value.layer.feedstock.name }}</span>{% endif %}
                             </dt>
                             <dd>
-                              <span class="csd-kpi-value">{{ value.value|floatformat:1 }}</span>
+                              <span class="csd-kpi-value">{{ value.amount|amount }}</span>
                               {% if value.unit %}<span class="csd-kpi-unit">{{ value.unit }}</span>{% endif %}
+                              {% if value.layer.mass_basis != "unspecified" and value.kind != "metric" %}
+                                <span class="csd-kpi-unit">{{ value.layer.get_mass_basis_display }}</span>
+                              {% endif %}
                             </dd>
                           </div>
                         {% endfor %}

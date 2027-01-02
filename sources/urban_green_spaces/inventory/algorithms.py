@@ -26,6 +26,6 @@ class InventoryAlgorithms(InventoryAlgorithmsBase):
         production.update(value=production["value"] * kg_per_result_unit, unit="kg")
         for feature in result["features"]:
             feature["area"] = feature.pop("area_ha") * 10000
-            feature["yield_average"] = feature.pop("production") * kg_per_result_unit
-        result.pop("geom_type")
+            feature["production"] *= kg_per_result_unit
+            feature["yield_average"] = feature["production"]
         return result

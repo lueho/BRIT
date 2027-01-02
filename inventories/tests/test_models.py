@@ -1,14 +1,12 @@
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from django.apps import apps
 from django.db import connection
 from django.db.models.deletion import ProtectedError
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from distributions.models import TemporalDistribution, Timestep
-from layer_manager.models import Layer, LayerAggregatedDistribution
 from maps.models import Catchment, Region
 from materials.models import SampleSeries
 from sources.greenhouses.inventory.algorithms import (
@@ -23,7 +21,9 @@ from ..models import (
     InventoryAlgorithm,
     InventoryAlgorithmParameter,
     InventoryAlgorithmParameterValue,
+    Layer,
     Material,
+    ResultValue,
     RunningTask,
     Scenario,
     ScenarioConfigurationError,
@@ -771,11 +771,6 @@ class ScenarioResultHomogenizeTimestepsTestCase(TestCase):
         cls.algorithm.feedstocks.add(material)
         cls.feedstock = material
 
-    def tearDown(self):
-        for name in list(apps.all_models["layer_manager"]):
-            if name.startswith("test_ts_"):
-                del apps.all_models["layer_manager"][name]
-
     def test_returns_empty_list_for_scenario_without_layers(self):
         result = ScenarioResult(self.scenario)
         self.assertEqual(result.timesteps, [])
@@ -794,8 +789,8 @@ class ScenarioResultHomogenizeTimestepsTestCase(TestCase):
             feedstock=self.feedstock,
             algorithm=self.algorithm,
         )
-        LayerAggregatedDistribution.objects.create(
-            name="AD1", distribution=dist1, layer=layer1
+        ResultValue.objects.create(
+            name="AD1", kind="seasonal", timestep=ts1, amount=1, layer=layer1
         )
         layer2 = Layer.objects.create(
             name="L2",
@@ -805,8 +800,8 @@ class ScenarioResultHomogenizeTimestepsTestCase(TestCase):
             feedstock=self.feedstock,
             algorithm=self.algorithm,
         )
-        LayerAggregatedDistribution.objects.create(
-            name="AD2", distribution=dist2, layer=layer2
+        ResultValue.objects.create(
+            name="AD2", kind="seasonal", timestep=ts2, amount=2, layer=layer2
         )
 
         result = ScenarioResult(self.scenario)
@@ -814,8 +809,7 @@ class ScenarioResultHomogenizeTimestepsTestCase(TestCase):
         self.assertIn(ts1.id, timestep_ids)
         self.assertIn(ts2.id, timestep_ids)
 
-    def test_skips_aggregated_distribution_with_null_distribution(self):
-        """homogenize_timesteps must not crash when distribution FK is None."""
+    def test_skips_values_without_a_timestep(self):
         layer = Layer.objects.create(
             name="L_null",
             geom_type="Point",
@@ -824,9 +818,7 @@ class ScenarioResultHomogenizeTimestepsTestCase(TestCase):
             feedstock=self.feedstock,
             algorithm=self.algorithm,
         )
-        LayerAggregatedDistribution.objects.create(
-            name="AD_null", distribution=None, layer=layer
-        )
+        ResultValue.objects.create(name="AD_null", kind="metric", amount=0, layer=layer)
 
         result = ScenarioResult(self.scenario)
         self.assertEqual(result.timesteps, [])

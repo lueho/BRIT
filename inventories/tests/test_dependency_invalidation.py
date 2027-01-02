@@ -4,7 +4,6 @@ dependency save atomically; a quiescent scenario is invalidated canonically."""
 
 import threading
 import uuid
-from io import StringIO
 from unittest.mock import patch
 
 from django.contrib.admin.models import LogEntry
@@ -14,22 +13,23 @@ from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.urls import reverse
 
 from bibliography.models import Source
-from distributions.utils import ensure_initial_data as ensure_distribution_data
 from inventories.exceptions import BlockedRunningScenario
 from inventories.models import (
     InventoryAlgorithm,
     InventoryAlgorithmParameter,
     InventoryAlgorithmParameterValue,
+    Layer,
+    ResultFeature,
+    ResultValue,
     RunningTask,
     Scenario,
     ScenarioInventoryConfiguration,
     ScenarioStatus,
     locked_scenario_evaluation,
 )
-from layer_manager.models import Layer
 from maps.models import Catchment, GeoDataset, Region
 from materials.models import Material, SampleSeries
-from utils.tests.testcases import ensure_test_default_owner
+from utils.tests.testrunner import serial_test
 
 from .test_evaluation_lifecycle import RUN_ID, LifecycleFixtures, _backend, _events_for
 
@@ -61,10 +61,13 @@ def _scenario_snapshot(scenario):
         "layers": list(
             Layer.all_objects.filter(scenario=scenario).order_by("pk").values()
         ),
-        "layer_fields": list(
-            Layer.layer_fields.through.objects.filter(layer__scenario=scenario)
+        "features": list(
+            ResultFeature.objects.filter(layer__scenario=scenario)
             .order_by("pk")
             .values()
+        ),
+        "values": list(
+            ResultValue.objects.filter(layer__scenario=scenario).order_by("pk").values()
         ),
         "audits": list(_events_for(scenario).order_by("pk").values()),
         "admin_logs": list(LogEntry.objects.order_by("pk").values()),
@@ -368,10 +371,12 @@ class DependencyGuardTestCase(LifecycleFixtures, TestCase):
                 self.assertEqual(self._snapshot_deps(), before_deps)
 
 
+@serial_test
 class DependencyLockRaceTestCase(TransactionTestCase):
+    # Share the serial phase's seeded snapshot, not a post-flush database.
+    serialized_rollback = True
+
     def setUp(self):
-        ensure_test_default_owner()
-        ensure_distribution_data(stdout=StringIO())
         self.owner = User.objects.create_user("race-owner")
         self.region = Region.objects.create(name="race-region", country="DE")
         self.catchment = Catchment.objects.create(

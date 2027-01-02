@@ -338,6 +338,7 @@ class StreamTemplateForm(UserCreatedObjectFormMixin, SimpleModelForm):
             "name",
             "description",
             "material",
+            "mass_basis",
             "source",
         ]
 

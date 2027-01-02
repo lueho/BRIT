@@ -15,6 +15,37 @@ Apps declare `INITIALIZATION_DEPENDENCIES` to express ordering (e.g., materials 
 ## Bootstrapping a Fresh Database
 `python manage.py bootstrap_database` provisions a completely empty database: it runs `migrate` followed by `ensure_initial_data`. Fresh schema setup is covered by schema-only replacement migrations (`0001_squashed_…`) for `properties`, `materials`, `waste_atlas`, `maps`, `processes`, `inventories`, `distributions`, `layer_manager`, `object_management`, `closecycle`, `population` and `waste_collection`; the required defaults that the replaced data migrations used to seed are created by the idempotent app initializers. The original migration files were removed once all retained databases had adopted the baselines; the baselines keep their `replaces` metadata so databases whose legacy histories were fully applied still adopt the replacements automatically during `migrate` without manual SQL. Databases with partially applied legacy histories can no longer be upgraded directly — restore them from a snapshot that already recorded the baseline, or migrate them fully on an older revision first. The command is idempotent, safe on existing databases, and runs automatically via the `init` service when the local Compose stack starts. The user that owns default objects comes from `DEFAULT_OBJECT_OWNER_USERNAME` and falls back to `ADMIN_USERNAME` when unset.
 
+## Upgrading inventory results
+
+`inventories.0016_fixed_results` creates the fixed tables. The subsequent
+`layer_manager.0009_fixed_results` transfers the existing live and staged
+layers, values and PostGIS features, then removes the old tables.
+`inventories.0017_result_component_snapshots` records the component IDs and
+names on those values. Keep `layer_manager` installed for its migration
+history. A fresh database needs no special setup.
+
+1. Stop new evaluations and let all queued and running evaluation tasks finish.
+   Stop old workers and take the old web application out of service before the
+   release migration. Old code cannot read or write the new schema.
+2. Take a restorable database backup, including the per-layer tables. Allow
+   space for the copy and time for exclusive locks on the old result tables.
+3. Run the full migration plan (`python manage.py migrate`), not just the
+   `inventories` app. If the transfer fails, its inserts and drops roll back
+   together. Investigate the affected layer and retry; do not fake the migration.
+4. Check an existing scenario's totals, map and seasonal data before resuming
+   evaluations with the new web and worker versions. No re-evaluation is needed
+   to view existing results. Summary-only layers have no geometry to copy.
+
+Some old map keys end in a sample series ID rather than a material ID. If
+the series was deleted, the transfer checks the registered scenario and
+method, the absence of a run ID or conflicting configuration, and the exact
+PostGIS geometry and attribute definitions before accepting the old key.
+Legacy seasonal shares used zero as a placeholder for missing uncertainty;
+these export as `null`, while nonzero deviations retain their scaled values.
+
+The transfer is **irreversible**: after it completes, rolling back requires
+restoring the pre-upgrade database backup together with the old application.
+
 ## Existing Databases: Bibliography Baseline Adoption
 
 The twelve original bibliography migrations are replaced by one schema-only baseline, `bibliography.0001_squashed_0012`, which lists them in `replaces`. Dependent migrations in other apps point at the baseline.

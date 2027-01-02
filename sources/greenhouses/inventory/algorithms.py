@@ -88,12 +88,15 @@ class InventoryAlgorithms(InventoryAlgorithmsBase):
                 ),
             )
 
+        production_ids = []
+
         def greenhouse_rows(geometry, _filters):
             for type_id, signature in production_groups:
                 rows = NantesGreenhouses.objects.filter(
                     geom__intersects=geometry, **signature
-                ).values_list("geom", "surface_ha")
-                for geom, area in rows:
+                ).values_list("pk", "geom", "surface_ha")
+                for pk, geom, area in rows:
+                    production_ids.append(pk)
                     yield evaluator.FeatureRow(
                         geom,
                         attributes={"surface_ha": area, "greenhouse_type": type_id},
@@ -117,11 +120,18 @@ class InventoryAlgorithms(InventoryAlgorithmsBase):
         )
         for distribution in result["aggregated_distributions"]:
             distribution["name"] = "Seasonal production per component"
+        # The map also includes context outside the contributing catchment.
+        # Match by source row, since several greenhouses can share a point.
+        amounts = {}
+        for pk, feature in zip(production_ids, result["features"], strict=True):
+            amounts[pk] = amounts.get(pk, 0.0) + feature["production"]
         result["features"] = [
-            {"geom": geom}
-            for geom in NantesGreenhouses.objects.filter(map_filter).values_list(
-                "geom", flat=True
-            )
+            {"geom": geom, "production": amounts[pk]}
+            if pk in amounts
+            else {"geom": geom}
+            for pk, geom in NantesGreenhouses.objects.filter(
+                map_filter, geom__isnull=False
+            ).values_list("pk", "geom")
         ]
         result["geom_type"] = "Point"
         return result

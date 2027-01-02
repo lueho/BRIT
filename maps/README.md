@@ -117,7 +117,6 @@ The Maps module integrates with other BRIT modules:
 - Bibliography module for data sources
 - Inventories module for spatial representation of inventory data
 - Case Studies modules for specialized geographic visualizations
-- Layer Manager module for advanced layer management
 
 ## Usage
 This module is used throughout BRIT to:

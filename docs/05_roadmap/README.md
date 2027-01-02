@@ -25,7 +25,7 @@ They register review, sitemap and map hooks during `AppConfig.ready()`.
 | L0 Foundation | `utils` (object_management, properties, file_export), `users`, `brit` (settings/urls as composition root) | Generic lifecycle, permissions, exports, project plumbing. Zero domain knowledge. |
 | L1 Reference | `bibliography`, `distributions`, `maps` | Shared reference data and geo core. May use L0 only. |
 | L2 Domain data | `materials`, `processes` | Catalogue/measurement domains. May use L0–L1. |
-| L3 Orchestration | `inventories` + `layer_manager` | Scenario tooling over datasets. May use L0–L2. |
+| L3 Orchestration | `inventories` | Scenario tooling and results over datasets. May use L0–L2. |
 | L4 Source domains | `sources/*` (roadside_trees, greenhouses, urban_green_spaces, waste_collection, sotasen) | Pluggable inventory domains. May use L0–L3. |
 | L5 Products | `waste_atlas`, `case_studies/*`, `interfaces/*` | End-user products composed from lower layers. |
 
@@ -51,7 +51,7 @@ Non-test code only; test-code coupling is tracked separately in WS6.
 | V3 | Resolved: `utils.file_export` no longer discovers `sources` plugins | PR #190 moved export registration into source app `AppConfig.ready()` methods | Keep source export specs source-owned (WS1-C) |
 | V4 | Resolved: `maps` no longer imports `sources.registry` | PR #194 moved map mounts, cache warmers, and runtime compatibility behind `maps.contracts` / `maps.registry` with source-owned registration | Keep map integration through maps-owned contracts (WS1-D start) |
 | V5 | Legacy `GeoDataset.model_name` remains | Maps derives choices and API basenames from installed source registrations | Finish runtime-configuration migration (WS1-D, overlaps #85) |
-| V6 | `layer_manager` imports `inventories`, `materials`, `distributions` | `layer_manager/models.py:6-8` | Merge `layer_manager` into `inventories` (it is its private result store) or genericize via contenttypes (WS8) |
+| V6 | Resolved: inventory results belong to `inventories` | `inventories/results.py` | Keep `layer_manager` for migration history only (WS8) |
 | V7 | Resolved | `inventories.providers` resolves algorithms through installed apps | Providers supply compatibility names for saved tasks |
 | V8 | Resolved | Urban Green Spaces owns Hamburg park production | Roadside Trees and Urban Green Spaces can run independently |
 | V9 | Resolved: `brit` no longer imports `sources.registry` for the sitemap | was `brit/sitemap_items.py` | Source plugins forward `sitemap_items` into `brit.sitemap_registry`; core apps register their own contributions from `AppConfig.ready()` |
@@ -252,24 +252,18 @@ Consolidated hardening (single issue with checklist; see appendix):
 **Status:** active; PRs #275–#280 and #283 are merged. Root short-code routing is the
 current slice.
 
-### WS8 — Inventories/scenario subsystem: decide, then act
+### WS8 — Inventories and material flow analysis
 
-The FLEXIBI-era scenario machinery (`inventories` + `layer_manager`) is functional but
-carries the oldest debt: string/dotted-path dispatch from the DB, dynamic table
-creation via `schema_editor` and app-registry mutation
-(`layer_manager/models.py:195-264`), commented-out methods, and 10+ design TODOs in
-models. PR #274 added durable FAILED-state recovery, task cleanup, retry behavior, and
-locking for the running-scenario guard; the strategic modernization-versus-containment
-decision remains.
+Scenario evaluation supports failure recovery and retries. Configurable streams
+combine a base quantity with named factors, lookup tables, temporal profiles
+and composition data. Hamburg, Nantes and Sötåsen use the stream evaluator.
+Inventory results now use fixed layer, feature and value tables instead of
+creating models and tables at runtime (V6).
 
-**Decision to make this quarter:** is scenario modeling a strategic feature?
-- If **yes**: execute the modernization — merge layer_manager into inventories (fixes
-  V6), plugin-based algorithm registration (fixes V7), Celery error handling with
-  FAILED status + cleanup, replace dynamic tables with a generic results schema
-  (JSONB or a fixed star schema), then build new features on top.
-- If **not now**: contain it — fix only the correctness items (FAILED state, race in
-  `block_running_scenario`), freeze the API, and exclude it from the layering
-  enforcement allowlist with an explicit `# legacy` marker so it cannot spread.
+Installed apps supply inventory algorithms through provider declarations (V7).
+Remaining work includes evaluating deterministic process chains and exposing
+prepared material flows through an API and a STAN export. Keep named terms
+available for later formula support.
 
 ### WS9 — Data-model integrity
 
@@ -317,7 +311,7 @@ consolidation that pays compounding dividends.
 6. Properties/bibliography attribution inversion (WS1-B)
 7. Export-registry inversion (WS1-C) and maps/sources contract move (WS1-D start) — completed through PR #194
 8. Registry init in `ready()` (WS1-E) — completed in PR #196; layering check in CI (WS1-F) — completed in PR #199
-9. Decide inventories future (WS8); correctness containment baseline completed in PR #274
+9. Inventory evaluation failure recovery (WS8) — completed in PR #274
 
 **Phase 2 — Consolidation (months 2–3)**
 10. CRUD view factory + migrate materials, processes, waste_collection (WS4.1)
@@ -327,7 +321,7 @@ consolidation that pays compounding dividends.
 
 **Phase 3 — Expansion enablers (months 3–6)**
 14. Finish GeoDataset runtime migration; delete legacy model_name dispatch (WS1-D end, #85/#86)
-15. Inventories modernization or containment per WS8 decision
+15. Process chains and material flow analysis on fixed inventory results (WS8)
 16. Review-workflow notifications + dashboard decomposition (WS2.4–2.5)
 17. Documentation of the "add a new domain" golden path (WS10)
 

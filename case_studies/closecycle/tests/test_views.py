@@ -8,8 +8,13 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from inventories.models import InventoryAlgorithm, Scenario, ScenarioStatus
-from layer_manager.models import Layer, LayerAggregatedValue
+from inventories.models import (
+    InventoryAlgorithm,
+    Layer,
+    ResultValue,
+    Scenario,
+    ScenarioStatus,
+)
 from maps.models import (
     Catchment,
     GeoDataset,
@@ -410,8 +415,15 @@ class ShowCaseCRUDViewsTestCase(AbstractTestCases.UserCreatedObjectCRUDViewTestC
                 feedstock=feedstock,
                 algorithm=algorithm,
             )
-            LayerAggregatedValue.objects.create(
-                layer=layer, name="Recovered protein", value=23.816, unit="Mg/a"
+            ResultValue.objects.create(
+                layer=layer, name="Recovered protein", amount=23.816, unit="Mg/a"
+            )
+            ResultValue.objects.create(
+                layer=layer,
+                name="Process output",
+                process_step="recovery",
+                amount=10,
+                unit="Mg/a",
             )
         evaluated.set_status(ScenarioStatus.Status.FINISHED)
 
@@ -424,7 +436,7 @@ class ShowCaseCRUDViewsTestCase(AbstractTestCases.UserCreatedObjectCRUDViewTestC
         self.assertEqual(
             [("Recovered protein", 23.816, "Mg/a")],
             [
-                (value.name, value.value, value.unit)
+                (value.name, value.amount, value.unit)
                 for value in cards["Evaluated Card Scenario"]["results"]
             ],
         )
@@ -463,8 +475,8 @@ class ShowCaseCRUDViewsTestCase(AbstractTestCases.UserCreatedObjectCRUDViewTestC
             algorithm=algorithm,
         )
         for i in range(6):
-            LayerAggregatedValue.objects.create(
-                layer=layer, name=f"Value {i}", value=i, unit="Mg/a"
+            ResultValue.objects.create(
+                layer=layer, name=f"Value {i}", amount=i, unit="Mg/a"
             )
         scenario.set_status(ScenarioStatus.Status.FINISHED)
 
@@ -537,10 +549,11 @@ class ShowCaseCRUDViewsTestCase(AbstractTestCases.UserCreatedObjectCRUDViewTestC
             ("Clover grass", "Grass", 20),
             ("Wheat straw", "Straw", 35),
         ):
-            LayerAggregatedValue.objects.create(
+            ResultValue.objects.create(
                 layer=self._card_layer(scenario, feedstock_name, prefix),
                 name="Total production",
-                value=value,
+                kind="total",
+                amount=value,
                 unit="Mg/a",
             )
         scenario.set_status(ScenarioStatus.Status.FINISHED)
@@ -560,10 +573,14 @@ class ShowCaseCRUDViewsTestCase(AbstractTestCases.UserCreatedObjectCRUDViewTestC
             showcase=showcase,
             publication_status="published",
         )
-        LayerAggregatedValue.objects.create(
-            layer=self._card_layer(scenario, "Lonely feedstock", "Single"),
+        layer = self._card_layer(scenario, "Lonely feedstock", "Single")
+        layer.mass_basis = "dry"
+        layer.save(update_fields=["mass_basis"])
+        ResultValue.objects.create(
+            layer=layer,
             name="Total production",
-            value=5,
+            kind="total",
+            amount=0.0025,
             unit="Mg/a",
         )
         scenario.set_status(ScenarioStatus.Status.FINISHED)
@@ -573,6 +590,8 @@ class ShowCaseCRUDViewsTestCase(AbstractTestCases.UserCreatedObjectCRUDViewTestC
         (card,) = response.context["scenario_cards"]
         self.assertFalse(card["several_layers"])
         self.assertNotContains(response, 'class="csd-kpi-feedstock"')
+        self.assertContains(response, "0.0025")
+        self.assertContains(response, "Dry matter")
 
     def test_detail_view_does_not_query_per_scenario(self):
         showcase = self.published_object

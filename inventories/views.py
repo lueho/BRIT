@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import re
+from functools import cached_property
 from uuid import uuid4
 
 from celery.result import AsyncResult
@@ -9,7 +10,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from django.core.exceptions import ImproperlyConfigured
 from django.db import connection
-from django.db.models import Prefetch, Q
+from django.db.models import Q
 from django.http import (
     Http404,
     HttpResponse,
@@ -34,10 +35,8 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from layer_manager.models import Layer, LayerAggregatedValue
 from maps.models import Catchment, GeoDataset, Region
 from maps.runtime_adapters import get_dataset_runtime_adapter
-from maps.serializers import BaseResultMapSerializer
 from maps.views import GeoDataSetAutocompleteView, MapMixin
 from materials.models import Material, MaterialComponentGroup, SampleSeries
 from utils.exceptions import UnitMismatchError
@@ -65,6 +64,7 @@ from .evaluator import (
     LEGACY_FUNCTION_BASE_KINDS,
     BaseKind,
     FactorOrigin,
+    MassBasis,
     available_base_kinds,
     chain_base_unit,
     validate_amount_unit,
@@ -85,6 +85,7 @@ from .models import (
     InventoryAlgorithmParameterValue,
     InventoryFactor,
     InventoryStream,
+    Layer,
     RunningTask,
     Scenario,
     ScenarioInventoryConfiguration,
@@ -94,6 +95,7 @@ from .models import (
     StreamTemplate,
     TemporalProfile,
 )
+from .serializers import ResultFeatureSerializer
 from .tasks import start_inventory_run
 
 EVALUATION_SESSION_KEY = "evaluation_task_ids"
@@ -258,12 +260,21 @@ def scenario_presentation_context(scenario, user):
     return {"visible_scenario_links": visible_links}
 
 
-def inventories_for_template(config):
+def _dataset_label(dataset, user):
+    if dataset is None:
+        return None
+    return (
+        dataset.name if decide(user, "read", dataset).allowed else "Private reference"
+    )
+
+
+def inventories_for_template(config, user):
     """Flatten ``Scenario.configuration_for_template()`` into one entry per inventory."""
     return [
         {
             "feedstock": feedstock,
             "algorithm": algorithm,
+            "dataset_label": _dataset_label(algorithm.geodataset, user),
             "parameters": [
                 (parameter, value)
                 for parameter, value in parameters.items()
@@ -294,6 +305,7 @@ class ScenarioMapMixin(MapMixin):
         return self._visible_feature_id(Catchment, self.object.catchment_id)
 
 
+@method_decorator(never_cache, name="dispatch")
 class ScenarioDetailView(ScenarioMapMixin, UserCreatedObjectDetailView):
     """Summary of the Scenario with complete configuration. Page for final review, which also contains the
     'run' button."""
@@ -308,7 +320,7 @@ class ScenarioDetailView(ScenarioMapMixin, UserCreatedObjectDetailView):
         self.config = self.object.configuration_for_template()
         context = self.get_context_data(object=self.object)
         context["config"] = self.config
-        context["inventories"] = inventories_for_template(self.config)
+        context["inventories"] = inventories_for_template(self.config, request.user)
         streams = list(
             self.object.streams.select_related(
                 "material",
@@ -786,6 +798,9 @@ class ScenarioAddInventoryAlgorithmView(
         """Store the posted dataset, filter and factor rows as a stream."""
         if base_kind not in DATASET_BASE_KINDS:
             return HttpResponseBadRequest("Unknown base quantity.")
+        mass_basis = request.POST.get("mass_basis", MassBasis.UNSPECIFIED)
+        if mass_basis not in MassBasis.values:
+            return HttpResponseBadRequest("Unknown mass basis.")
         geodataset = _get_posted_object_or_404(
             GeoDataset,
             request.POST.get("geodataset"),
@@ -849,6 +864,7 @@ class ScenarioAddInventoryAlgorithmView(
                 sample_series=sample_series,
                 temporal_profile=temporal_profile,
                 composition_group=composition_group,
+                mass_basis=mass_basis,
                 base_kind=base_kind,
                 geodataset=geodataset,
                 **stream_fields,
@@ -890,6 +906,7 @@ class ScenarioAddInventoryAlgorithmView(
             "scenario": self.object,
             "form": self.get_form(),
             "form_title": f'Add an algorithm to the scenario "{self.object.name}"',
+            "mass_bases": MassBasis.choices,
         }
         return super().get_context_data(**context)
 
@@ -1286,6 +1303,7 @@ class InventoryAlgorithmParametersAPIView(APIView):
 
 
 @login_required
+@never_cache
 def download_scenario_summary(request, scenario_pk):
     scenario = get_object_or_404(
         filter_queryset_for_user(Scenario.objects.all(), request.user),
@@ -1311,24 +1329,24 @@ def get_visible_result_layer(user, layer_name):
 
 
 def result_layer_version(layer):
-    """Fingerprint of the layer's feature rows and aggregates.
-
-    Recomputations replace the rows of the result table, so hashing their
-    content changes the token whenever any result value or geometry changes.
-    """
-    table = connection.ops.quote_name(layer.get_feature_collection()._meta.db_table)
+    """Fingerprint the published features and values without transferring geometries."""
     with connection.cursor() as cursor:
         cursor.execute(
-            f"SELECT md5(coalesce(string_agg(t::text, '|' ORDER BY t.id), '')) "  # noqa: S608
-            f"FROM {table} t"
+            """
+            SELECT md5(string_agg(md5(f::text), '' ORDER BY f.id))
+            FROM inventories_resultfeature f WHERE f.layer_id = %s
+            """,
+            [layer.pk],
         )
         features_digest = cursor.fetchone()[0]
-    aggregates = list(
-        layer.layeraggregatedvalue_set.order_by("pk").values_list(
-            "pk", "name", "value", "unit"
-        )
+    payload = json.dumps(
+        [
+            layer.pk,
+            layer.mass_basis,
+            features_digest,
+            list(layer.result_values.values()),
+        ]
     )
-    payload = json.dumps([layer.pk, features_digest, aggregates], default=str)
     return hashlib.sha256(payload.encode()).hexdigest()[:32]
 
 
@@ -1347,14 +1365,7 @@ class ResultLayerGeoJSONAPI(APIView):
 
     def get(self, request, layer_name):
         layer = get_visible_result_layer(request.user, layer_name)
-        feature_collection = layer.get_feature_collection()
-        meta = type(
-            "Meta", (BaseResultMapSerializer.Meta,), {"model": feature_collection}
-        )
-        serializer_class = type(
-            "ResultLayerSerializer", (BaseResultMapSerializer,), {"Meta": meta}
-        )
-        serializer = serializer_class(feature_collection.objects.all(), many=True)
+        serializer = ResultFeatureSerializer(layer.features.order_by("pk"), many=True)
         response = Response(serializer.data)
         response["X-Data-Version"] = result_layer_version(layer)
         return mark_private_result_uncacheable(response, layer)
@@ -1372,6 +1383,7 @@ class ResultLayerVersionAPI(APIView):
         return mark_private_result_uncacheable(response, layer)
 
 
+@method_decorator(never_cache, name="dispatch")
 class ScenarioResultView(ScenarioMapMixin, UserCreatedObjectDetailView):
     """
     View with summaries of the results of each algorithm and a total summary.
@@ -1384,20 +1396,12 @@ class ScenarioResultView(ScenarioMapMixin, UserCreatedObjectDetailView):
         context = super().get_context_data(**kwargs)
         scenario = self.object
         result = ScenarioResult(scenario)
-        context["result_layers"] = (
-            result.layers.select_related(
-                "feedstock", "algorithm__geodataset", "stream__geodataset"
-            )
-            .prefetch_related(
-                Prefetch(
-                    "layeraggregatedvalue_set",
-                    queryset=LayerAggregatedValue.objects.order_by("pk"),
-                )
-            )
-            .order_by("pk")
-        )
+        for layer in result.layers:
+            layer.dataset_label = _dataset_label(layer.geodataset, self.request.user)
+        context["result_layers"] = result.layers
         context["charts"] = result.get_charts()
         context["production_units"] = result.production_units()
+        context["mass_bases"] = result.mass_bases()
         context.update(scenario_presentation_context(scenario, self.request.user))
         return context
 
@@ -1467,6 +1471,7 @@ class ScenarioEvaluationStatusView(UserCreatedObjectDetailView):
         )
 
 
+@method_decorator(never_cache, name="dispatch")
 class ScenarioResultDetailMapView(MapMixin, DetailView):
     """View of an individual result map in large size"""
 
@@ -1513,11 +1518,17 @@ class ScenarioResultDetailMapView(MapMixin, DetailView):
         params["features_layer_summary_url"] = ""
         return params
 
+    @cached_property
+    def dataset_label(self):
+        return _dataset_label(self.object.geodataset, self.request.user)
+
     def get_map_title(self):
-        return f"{self.object.scenario.name}: {self.object.source_label}"
+        source_label = self.dataset_label or self.object.method_label
+        return f"{self.object.scenario.name}: {source_label}"
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        context["dataset_label"] = self.dataset_label
         scenario = self.object.scenario
         context.update(
             build_breadcrumb_context(
@@ -1552,6 +1563,7 @@ class ScenarioResultLayerMapView(ScenarioResultDetailMapView):
 
 
 @login_required
+@never_cache
 def download_scenario_result_summary(request, scenario_pk):
     scenario = get_object_or_404(
         filter_queryset_for_user(Scenario.objects.all(), request.user),
@@ -1560,17 +1572,12 @@ def download_scenario_result_summary(request, scenario_pk):
     if not decide(request.user, "export", scenario).allowed:
         return HttpResponseForbidden()
     result = ScenarioResult(scenario)
-    mixed_units = HttpResponseBadRequest(
-        "The inventories give amounts in different units and cannot be added up."
-    )
-    # Without time steps the summary never adds the amounts up, so the units
-    # are checked up front as well.
-    if len(result.production_units()) > 1:
-        return mixed_units
     try:
         summary = result.summary_dict()
     except UnitMismatchError:
-        return mixed_units
+        return HttpResponseBadRequest(
+            "Amounts with different units or different mass bases cannot be added up."
+        )
     with io.StringIO(json.dumps(summary, indent=4)) as file:
         response = HttpResponse(file, content_type="application/json")
         response["Content-Disposition"] = (

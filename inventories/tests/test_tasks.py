@@ -3,11 +3,10 @@ from uuid import uuid4
 
 from django.test import TestCase
 
-from layer_manager.models import Layer
 from maps.models import GeoDataset, Region
 from materials.models import Material
 
-from ..models import InventoryAlgorithm, RunningTask, Scenario, ScenarioStatus
+from ..models import InventoryAlgorithm, Layer, RunningTask, Scenario, ScenarioStatus
 from ..tasks import (
     finalize_inventory,
     mark_inventory_failed,
@@ -444,8 +443,7 @@ class InventoryRunSerializationTests(TestCase):
             self.assertFalse(start_inventory_run(self.scenario.pk))
         run_inventory_task.delay.assert_called_once_with(self.scenario.pk, ANY)
 
-    @patch("inventories.tasks.Layer.delete", autospec=True)
-    def test_finalize_inventory_prunes_only_layers_outside_the_run(self, delete_layer):
+    def test_finalize_inventory_prunes_only_layers_outside_the_run(self):
         kept_layer = self.create_layer(self.algorithm)
         stale_layer = self.create_layer(self.other_algorithm)
         self.scenario.set_status(ScenarioStatus.Status.RUNNING)
@@ -459,15 +457,14 @@ class InventoryRunSerializationTests(TestCase):
             [[self.algorithm.pk, self.feedstock.pk]],
         )
 
-        delete_layer.assert_called_once_with(stale_layer)
-        self.assertNotIn(kept_layer, [c.args[0] for c in delete_layer.call_args_list])
+        self.assertFalse(Layer.all_objects.filter(pk=stale_layer.pk).exists())
+        self.assertTrue(Layer.objects.filter(pk=kept_layer.pk).exists())
         self.scenario.scenariostatus.refresh_from_db()
         self.assertEqual(self.scenario.status, ScenarioStatus.Status.FINISHED)
         self.assertFalse(RunningTask.objects.filter(scenario=self.scenario).exists())
 
-    @patch("inventories.tasks.Layer.delete", autospec=True)
-    def test_failed_finalize_keeps_all_layers(self, delete_layer):
-        self.create_layer(self.other_algorithm)
+    def test_failed_finalize_keeps_all_layers(self):
+        previous = self.create_layer(self.other_algorithm)
         self.scenario.set_status(ScenarioStatus.Status.RUNNING)
         _give_run_id(self.scenario)
 
@@ -479,7 +476,7 @@ class InventoryRunSerializationTests(TestCase):
                 [[self.algorithm.pk, self.feedstock.pk]],
             )
 
-        delete_layer.assert_not_called()
+        self.assertTrue(Layer.objects.filter(pk=previous.pk).exists())
 
     @patch("inventories.tasks.Layer.objects.create_or_replace")
     @patch("inventories.tasks.InventoryAlgorithm.execute")
@@ -500,10 +497,7 @@ class InventoryRunSerializationTests(TestCase):
         self.assertTrue(create_result_layer.call_args.kwargs["staged"])
 
     @patch("inventories.tasks.chord")
-    @patch("inventories.tasks.Layer.delete", autospec=True)
-    def test_run_inventory_discards_leftover_staged_layers(
-        self, delete_layer, chord_factory
-    ):
+    def test_run_inventory_discards_leftover_staged_layers(self, chord_factory):
         chord_factory.return_value = Mock()
         live_layer = self.create_layer(self.algorithm)
         leftover_layer = self.create_layer(self.algorithm, staged=True, run_id=RUN_ID)
@@ -515,11 +509,10 @@ class InventoryRunSerializationTests(TestCase):
         ):
             run_inventory.run(self.scenario.pk, str(RUN_ID))
 
-        delete_layer.assert_called_once_with(leftover_layer)
+        self.assertFalse(Layer.all_objects.filter(pk=leftover_layer.pk).exists())
         self.assertTrue(Layer.objects.filter(pk=live_layer.pk).exists())
 
-    @patch("inventories.tasks.Layer.delete", autospec=True)
-    def test_finalize_inventory_publishes_staged_layers(self, delete_layer):
+    def test_finalize_inventory_publishes_staged_layers(self):
         previous_layer = self.create_layer(self.algorithm)
         staged_layer = self.create_layer(self.algorithm, staged=True, run_id=RUN_ID)
         self.scenario.set_status(ScenarioStatus.Status.RUNNING)
@@ -532,15 +525,13 @@ class InventoryRunSerializationTests(TestCase):
             [[self.algorithm.pk, self.feedstock.pk]],
         )
 
-        delete_layer.assert_called_once_with(previous_layer)
+        self.assertFalse(Layer.all_objects.filter(pk=previous_layer.pk).exists())
         staged_layer.refresh_from_db()
+        self.assertEqual(staged_layer.table_name, previous_layer.table_name)
         self.assertFalse(staged_layer.staged)
         self.assertIn(staged_layer, self.scenario.layer_set.all())
 
-    @patch("inventories.tasks.Layer.delete", autospec=True)
-    def test_failed_finalize_keeps_previous_results_and_hides_staged(
-        self, delete_layer
-    ):
+    def test_failed_finalize_keeps_previous_results_and_hides_staged(self):
         previous_layer = self.create_layer(self.algorithm)
         staged_layer = self.create_layer(self.algorithm, staged=True, run_id=RUN_ID)
         self.scenario.set_status(ScenarioStatus.Status.RUNNING)
@@ -554,7 +545,7 @@ class InventoryRunSerializationTests(TestCase):
                 [[self.algorithm.pk, self.feedstock.pk]],
             )
 
-        delete_layer.assert_not_called()
+        self.assertTrue(Layer.objects.filter(pk=previous_layer.pk).exists())
         staged_layer.refresh_from_db()
         self.assertTrue(staged_layer.staged)
         self.assertEqual(list(self.scenario.layer_set.all()), [previous_layer])

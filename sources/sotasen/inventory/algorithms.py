@@ -118,6 +118,7 @@ class InventoryAlgorithms(InventoryAlgorithmsBase):
             row_source=grassland_rows,
         )
         result = evaluator.evaluate(spec, catchment_geom)
+        result["mass_basis"] = evaluator.MassBasis.DRY
         crude_protein = evaluator.evaluate(
             replace(spec, factors=factors[:2]), catchment_geom
         )
@@ -131,7 +132,7 @@ class InventoryAlgorithms(InventoryAlgorithmsBase):
             ("Recovered protein", recovered_protein),
         ):
             result["aggregated_values"].append(
-                {**stream["aggregated_values"][1], "name": name}
+                {**stream["aggregated_values"][1], "name": name, "kind": "metric"}
             )
         rows = (
             row
@@ -144,7 +145,7 @@ class InventoryAlgorithms(InventoryAlgorithmsBase):
             feature.update(
                 land_use=str(row.attributes.get(LAND_USE_FIELD) or ""),
                 area_ha=feature.pop("value"),
-                dry_matter_mg_a=feature.pop("production"),
+                dry_matter_mg_a=feature["production"],
                 recovered_protein_mg_a=recovered["production"],
             )
         if catchment_geom is None:
