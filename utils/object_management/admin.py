@@ -1092,6 +1092,8 @@ class ReviewActionAdmin(admin.ModelAdmin):
             return True
         if is_admin(request.user):
             return True
+        if obj.content_type.model_class() is None:
+            return False
         target = obj.content_object
         if target is None or model_policy(type(target)) is None:
             return False

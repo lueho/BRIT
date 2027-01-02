@@ -152,11 +152,9 @@ class ReviewAction(models.Model):
         ]
 
     def __str__(self):
-        obj = self.content_object
+        # The audit record outlives deleted targets and disabled applications.
         obj_label = (
-            f"{obj._meta.app_label}.{obj._meta.model_name}:{getattr(obj, 'pk', '?')}"
-            if obj
-            else "?"
+            f"{self.content_type.app_label}.{self.content_type.model}:{self.object_id}"
         )
         return f"{self.get_action_display()} by {self.user} on {obj_label}"
 
