@@ -72,6 +72,21 @@ function pointFeature(i) {
   };
 }
 
+test("a partial map configuration shares one renderer across all layers", () => {
+  const { sandbox, created } = makeSandbox();
+  sandbox.mapConfig = { featuresLayerStyle: { weight: 2 } };
+  sandbox.initializeRenderers();
+  sandbox.renderRegion({});
+  sandbox.renderCatchment({});
+  const features = sandbox.createFeaturesLayer({}, "Polygon");
+
+  const style = features.options.style;
+  assert.strictEqual(style.weight, 2);
+  assert.ok(style.renderer);
+  assert.strictEqual(created[0].options.style.renderer, style.renderer);
+  assert.strictEqual(created[1].options.style.renderer, style.renderer);
+});
+
 test("addFeatureBatch lazily creates one layer and appends batches", () => {
   const { sandbox, created } = makeSandbox();
 

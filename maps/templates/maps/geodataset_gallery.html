@@ -27,7 +27,7 @@
                     <a href="{% detail_or_review_url object use_back=True %}"
                        class="text-decoration-none text-body">
                         <img class="card-img-top geodataset-gallery-image h-auto"
-                             src="{{ object.preview.url }}"
+                             src="{{ object.get_preview_url }}"
                              alt="{{ object.name }} preview"
                              width="800"
                              height="450">

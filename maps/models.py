@@ -30,6 +30,7 @@ from django.db.models import (
 from django.db.models.functions import Coalesce
 from django.db.models.signals import m2m_changed, post_delete, post_save, pre_save
 from django.dispatch import receiver
+from django.templatetags.static import static
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 from tree_queries.models import TreeNode
@@ -1334,7 +1335,8 @@ class GeoDataset(NamedUserCreatedObject):
             "region", "map_configuration", "runtime_configuration"
         ).prefetch_related("sources", "column_policies")
 
-    preview = models.ImageField(upload_to="maps_geodataset/", default="generic_map.png")
+    DEFAULT_PREVIEW = "generic_map.png"
+    preview = models.ImageField(upload_to="maps_geodataset/", default=DEFAULT_PREVIEW)
     display_attribution = models.TextField(
         blank=True,
         default="",
@@ -1465,6 +1467,11 @@ class GeoDataset(NamedUserCreatedObject):
                 "column_name", flat=True
             )
         )
+
+    def get_preview_url(self):
+        if not self.preview or self.preview.name == self.DEFAULT_PREVIEW:
+            return static(f"img/{self.DEFAULT_PREVIEW}")
+        return self.preview.url
 
     def get_map_url(self):
         try:
