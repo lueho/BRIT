@@ -14,7 +14,6 @@ from django.core.management import call_command
 from django.db import connections
 from django.db.models.signals import post_migrate
 from django.dispatch import receiver
-from django.test import TestCase, TransactionTestCase
 from django.test.runner import (
     DiscoverRunner,
     ParallelTestSuite,
@@ -209,14 +208,6 @@ class FreshConnectionSuite(unittest.TestSuite):
         return super().run(result, debug=debug)
 
 
-def _flushes_without_restore(test):
-    return (
-        isinstance(test, TransactionTestCase)
-        and not isinstance(test, TestCase)
-        and not test.serialized_rollback
-    )
-
-
 class SerialAwareTestRunner(DiscoverRunner):
     """
     Django test runner with serial test support and initial data loading.
@@ -323,11 +314,10 @@ class SerialAwareTestRunner(DiscoverRunner):
                     )
                 return parallel_suite
 
-        # Without worker clones all cases share the seeded database. An ordinary
-        # TransactionTestCase flushes it and recreates content types with new IDs,
-        # breaking both later TestCases and serialized fixture restoration.
+        # On one database, keep Django's TestCase-before-TransactionTestCase
+        # order so serial tests can still use the initial data before a flush.
         self.parallel = 1
-        return self.test_suite(sorted(all_tests, key=_flushes_without_restore))
+        return self.test_suite(all_tests)
 
     def run_tests(self, test_labels, extra_tests=None, **kwargs):
         self._extra_tests = extra_tests

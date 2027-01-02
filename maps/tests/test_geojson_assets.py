@@ -28,6 +28,7 @@ from maps.tasks import (
 from maps.utils import AUTHZ_GEOJSON_CACHE_PREFIX, get_region_cache_key
 from maps.utils import iter_geojson_features as real_iter_geojson_features
 from maps.views import MapMixin
+from utils.tests.testcases import ensure_test_default_owner
 from utils.tests.testrunner import serial_test
 
 STATIC_NAME = "Europe (NUTS)"
@@ -589,9 +590,8 @@ class StaticRegionGeoJSONAssetTests(TestCase):
 @serial_test
 @override_settings(GEOJSON_STATIC_REGION_NAMES=(STATIC_NAME,))
 class StaticRegionGeoJSONWarmupTests(TransactionTestCase):
-    serialized_rollback = True
-
     def setUp(self):
+        ensure_test_default_owner()
         self.geojson_cache = caches[settings.GEOJSON_CACHE]
         self.geojson_cache.clear()
         self.addCleanup(self.geojson_cache.clear)

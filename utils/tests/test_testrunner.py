@@ -14,21 +14,19 @@ class SingleDatabaseOrderTests(SimpleTestCase):
         class Seeded(TestCase):
             pass
 
-        class Restore(TransactionTestCase):
-            serialized_rollback = True
-
-        flush, seeded, restore = Flush(), Seeded(), Restore()
+        flush, seeded = Flush(), Seeded()
         # Even a parallel run shares one database when only one case can fork.
         for workers in (1, 4):
             runner = SerialAwareTestRunner(parallel=workers, verbosity=0)
             with (
                 self.subTest(workers=workers),
-                patch("utils.tests.testrunner.SERIAL_TESTS", {Seeded, Restore}),
+                patch("utils.tests.testrunner.SERIAL_TESTS", {Seeded}),
                 patch.object(
                     runner,
                     "load_tests_for_label",
-                    return_value=[flush, restore, seeded],
+                    return_value=[flush, seeded],
                 ),
             ):
                 suite = runner.build_suite(["example"])
-                self.assertEqual(list(iter_test_cases(suite)), [seeded, restore, flush])
+                self.assertEqual(runner.parallel, 1)
+                self.assertEqual(list(iter_test_cases(suite)), [seeded, flush])
