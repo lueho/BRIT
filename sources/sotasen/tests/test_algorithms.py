@@ -11,12 +11,12 @@ from inventories import evaluator
 from inventories.evaluations import ScenarioResult
 from inventories.models import (
     InventoryAlgorithm,
+    Layer,
     Scenario,
     ScenarioInventoryConfiguration,
     ScenarioStatus,
 )
 from inventories.tasks import finalize_inventory, run_inventory_algorithm
-from layer_manager.models import Layer
 from maps.models import (
     Catchment,
     GeoDataset,
@@ -398,25 +398,29 @@ class SotasenGrassToProteinLocalRelationTestCase(TestCase):
             "((13.275 58.0, 13.3 58.0, 13.3 58.1, 13.275 58.1, 13.275 58.0)))"
         )
 
-        features = list(layer.get_feature_collection().objects.order_by("area_ha"))
+        features = list(layer.features.order_by("properties__area_ha"))
         self.assertEqual(layer.geom_type, "MultiPolygon")
+        self.assertEqual(layer.mass_basis, "dry")
         self.assertEqual([len(feature.geom) for feature in features], [1, 2])
         self.assertAlmostEqual(
-            layer.layeraggregatedvalue_set.get(name="Grassland area").value,
+            layer.result_values.get(name="Grassland area").amount,
             55.13,
             places=6,
         )
         for feature in features:
             self.assertTrue(scenario.catchment.geom.covers(feature.geom))
+            self.assertAlmostEqual(
+                feature.amount, feature.properties["dry_matter_mg_a"]
+            )
 
     def test_scenario_with_no_overlap_publishes_zero_results(self):
         scenario, layer = self.run_scenario(
             "MULTIPOLYGON(((14.0 58.0, 14.1 58.0, 14.1 58.1, 14.0 58.1, 14.0 58.0)))"
         )
 
-        self.assertEqual(layer.get_feature_collection().objects.count(), 0)
+        self.assertEqual(layer.features.count(), 0)
         self.assertEqual(
-            list(layer.layeraggregatedvalue_set.values_list("value", flat=True)),
+            list(layer.result_values.values_list("amount", flat=True)),
             [0.0] * 4,
         )
         result = ScenarioResult(scenario)

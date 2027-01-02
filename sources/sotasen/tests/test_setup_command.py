@@ -11,11 +11,11 @@ from inventories.models import (
     InventoryAlgorithm,
     InventoryAlgorithmParameter,
     InventoryAlgorithmParameterValue,
+    Layer,
     Scenario,
     ScenarioInventoryConfiguration,
     ScenarioStatus,
 )
-from layer_manager.models import Layer
 from maps.models import (
     Catchment,
     GeoDataset,

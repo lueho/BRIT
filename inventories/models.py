@@ -41,6 +41,7 @@ from .evaluator import (
     FactorOrigin,
     LookupEntrySpec,
     LookupFactor,
+    MassBasis,
     StreamSpec,
     TemporalProfileSpec,
     TemporalShareSpec,
@@ -49,6 +50,9 @@ from .evaluator import (
 )
 from .evaluator import evaluate as evaluate_stream_spec
 from .exceptions import BlockedRunningScenario
+from .results import Layer as Layer
+from .results import ResultFeature as ResultFeature
+from .results import ResultValue as ResultValue
 
 REGION_COVERAGE_THRESHOLD = 0.99
 
@@ -632,8 +636,7 @@ class Scenario(NamedUserCreatedObject):
             config_entry.delete()
 
     def delete_result_layers(self):
-        for layer in self.layer_set(manager="all_objects").all():
-            layer.delete()
+        self.layer_set(manager="all_objects").all().delete()
 
     def delete_configuration(self):
         """
@@ -783,7 +786,7 @@ class Scenario(NamedUserCreatedObject):
         return config
 
     def result_features_collections(self):
-        return [layer.get_feature_collection() for layer in self.layer_set()]
+        return [layer.features.all() for layer in self.layer_set.all()]
 
     def summary_dict(self):
         summary = {
@@ -1330,6 +1333,9 @@ class StreamTemplate(NamedUserCreatedObject):
     """Publishable, reusable stream definition without a catchment."""
 
     description = models.TextField(blank=True)
+    mass_basis = models.CharField(
+        max_length=12, choices=MassBasis.choices, default=MassBasis.UNSPECIFIED
+    )
     material = models.ForeignKey(
         Material,
         on_delete=models.SET_NULL,
@@ -1398,6 +1404,7 @@ class StreamTemplate(NamedUserCreatedObject):
             stream = InventoryStream.objects.create(
                 scenario=scenario,
                 material=target_material,
+                mass_basis=self.mass_basis,
                 sample_series=sample_series or self.sample_series,
                 composition_group=self.composition_group,
                 temporal_profile=self.temporal_profile,
@@ -1664,6 +1671,9 @@ class InventoryStream(ScenarioEvaluationInput):
         help_text="Optional stream template this stream was created from.",
     )
     name = models.CharField(max_length=56, blank=True)
+    mass_basis = models.CharField(
+        max_length=12, choices=MassBasis.choices, default=MassBasis.UNSPECIFIED
+    )
     base_kind = models.CharField(max_length=20, choices=BaseKind.choices)
     geodataset = models.ForeignKey(
         GeoDataset, on_delete=models.CASCADE, blank=True, null=True
@@ -1775,6 +1785,7 @@ class InventoryStream(ScenarioEvaluationInput):
                 name=name or self.label,
                 description=description,
                 material=self.material,
+                mass_basis=self.mass_basis,
                 sample_series=self.sample_series,
                 composition_group=self.composition_group,
                 temporal_profile=self.temporal_profile,
@@ -2070,8 +2081,7 @@ def _invalidate_evaluation(scenario_id):
             return
         scenario, scenario_status, running_tasks = locked
         RunningTask.objects.filter(id__in=[task.id for task in running_tasks]).delete()
-        for layer in scenario.layer_set(manager="all_objects").filter(staged=True):
-            layer.delete()
+        scenario.layer_set(manager="all_objects").filter(staged=True).delete()
         scenario.scenariostatus = scenario_status
         scenario.set_status(ScenarioStatus.Status.CHANGED)
         return scenario_status

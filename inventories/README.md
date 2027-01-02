@@ -5,7 +5,8 @@ The Inventories module is a core component of the Bioresource Inventory Tool (BR
 
 ## Features
 - Creation and management of inventory scenarios
-- Configuration of inventory algorithms with customizable parameters
+- Configurable streams: a base quantity multiplied by named factors
+- Reusable stream templates, lookup tables, temporal profiles and composition splits
 - Integration with geographic datasets for spatial analysis
 - Support for multiple feedstock types
 - Calculation of bioresource availability and distribution
@@ -56,6 +57,32 @@ Tracks running inventory calculation tasks:
 - Task ID
 - Associated scenario
 
+### InventoryStream and StreamTemplate
+A stream combines a material with a base quantity (direct amount, feature count,
+clipped area or sum of a column) and a chain of factors. A template reuses this
+definition in another scenario. The optional mass basis describes the **output**;
+choosing fresh or dry matter does not perform a moisture conversion.
+
+### Results
+Each evaluation writes a staged `Layer` per stream or algorithm/material pair.
+The layer records the scenario, material, source, optional sample series, run ID
+and mass basis. Only the current run can publish its staged layers. Publication
+replaces the previous results in one transaction; a failed run leaves them intact.
+
+- `ResultFeature` stores geometry, optional production and standard deviation in
+  the layer total's unit, and sparse JSON properties. GeoJSON exposes these as
+  flat properties. A missing amount is not a measured zero.
+- `ResultValue` stores totals, supporting measures, component amounts and
+  seasonal amounts. An empty `process_step` denotes the source. Charts and
+  summaries add only source totals, never their breakdowns or process outputs.
+- Comparable mass flows use `Mg/a`. A mass without a period retains its unit.
+  Different units or mass bases are not added together. Timestep exports contain
+  the actual reported amounts, not a copy of annual production for each period.
+
+`Layer.table_name` is a compatibility key for map URLs, not a database table.
+See the [upgrade procedure](../docs/02_developer_guide/initial_data_management.md#upgrading-inventory-results)
+before migrating an existing database.
+
 ## Entity Relationship Diagram
 
 ```mermaid
@@ -63,6 +90,13 @@ erDiagram
     Scenario ||--o{ ScenarioStatus : "has"
     Scenario ||--o{ ScenarioInventoryConfiguration : "configures"
     Scenario ||--o{ RunningTask : "runs"
+    Scenario ||--o{ InventoryStream : "defines"
+    StreamTemplate |o--o{ InventoryStream : "instantiates"
+    Scenario ||--o{ Layer : "publishes"
+    InventoryStream |o--o{ Layer : "produces"
+    InventoryAlgorithm |o--o{ Layer : "produces"
+    Layer ||--o{ ResultFeature : "maps"
+    Layer ||--o{ ResultValue : "measures"
 
     ScenarioInventoryConfiguration ||--o{ InventoryAlgorithmParameterValue : "has"
     ScenarioInventoryConfiguration }o--|| InventoryAlgorithm : "uses"
@@ -121,7 +155,7 @@ The module provides a comprehensive set of views for managing inventory scenario
 The Inventories module integrates with other BRIT modules:
 - Maps module for spatial representation and visualization
 - Materials module for feedstock information
-- Layer Manager module for managing result layers
+- Distributions module for temporal profiles and timesteps
 
 ## Usage
 This module is used to:

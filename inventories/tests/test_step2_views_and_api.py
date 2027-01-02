@@ -267,6 +267,7 @@ class Step2ViewsAndAPITestCase(TestCase):
         stream = InventoryStream.objects.create(
             scenario=self.scenario,
             material=self.material,
+            mass_basis="dry",
             base_kind=BaseKind.FEATURE_COUNT,
             geodataset=self.geodataset,
         )
@@ -286,6 +287,7 @@ class Step2ViewsAndAPITestCase(TestCase):
         )
         self.assertEqual(save_resp.status_code, 302)
         template = StreamTemplate.objects.get(name="Saved Tree Method")
+        self.assertEqual(template.mass_basis, "dry")
         self.assertEqual(template.factors.count(), 1)
 
         other_scenario = Scenario.objects.create(
@@ -304,6 +306,7 @@ class Step2ViewsAndAPITestCase(TestCase):
         self.assertEqual(inst_resp.status_code, 302)
         self.assertEqual(other_scenario.streams.count(), 1)
         cloned = other_scenario.streams.first()
+        self.assertEqual(cloned.mass_basis, "dry")
         self.assertEqual(cloned.template, template)
         self.assertEqual(cloned.factors.count(), 1)
 
@@ -334,6 +337,7 @@ class Step2ViewsAndAPITestCase(TestCase):
                 "geodataset": self.geodataset.pk,
                 "feedstock": self.material.pk,
                 "temporal_profile": profile.pk,
+                "mass_basis": "fresh",
                 "composition_group": self.comp_group.pk,
                 "kwarg_origin": [FactorOrigin.LIBRARY],
                 "kwarg_name": ["tree_biomass"],
@@ -347,11 +351,26 @@ class Step2ViewsAndAPITestCase(TestCase):
         )
         self.assertEqual(response.status_code, 302)
         stream = self.scenario.streams.get()
+        self.assertEqual(stream.mass_basis, "fresh")
         self.assertEqual(stream.temporal_profile, profile)
         self.assertEqual(stream.composition_group, self.comp_group)
         factor = stream.factors.get()
         self.assertEqual(factor.origin, FactorOrigin.LIBRARY)
         self.assertEqual(factor.library_factor, lib)
+
+    def test_unknown_mass_basis_rejected_before_creating_a_stream(self):
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("scenario-add-configuration", kwargs={"pk": self.scenario.pk}),
+            {
+                "algorithm_choice": f"stream:{BaseKind.FEATURE_COUNT}",
+                "geodataset": self.geodataset.pk,
+                "feedstock": self.material.pk,
+                "mass_basis": "invalid",
+            },
+        )
+        self.assertContains(response, "mass basis", status_code=400)
+        self.assertFalse(self.scenario.streams.exists())
 
     def test_geodataset_functions_api_exposes_step2_resources(self):
         lib = InventoryFactor.objects.create(

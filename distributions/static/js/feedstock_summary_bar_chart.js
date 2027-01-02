@@ -3,45 +3,18 @@ Chart.defaults.global.defaultFontFamily =
     'Nunito', '-apple-system,system-ui,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif';
 Chart.defaults.global.defaultFontColor = '#858796';
 
-function number_format(number, decimals, dec_point, thousands_sep) {
-    // *     example: number_format(1234.56, 2, ',', ' ');
-    // *     return: '1 234,56'
-    number = (number + '').replace(',', '').replace(' ', '');
-    let n = !isFinite(+number) ? 0 : +number;
-    let prec = !isFinite(+decimals) ? 0 : Math.abs(decimals);
-    let sep = (typeof thousands_sep === 'undefined') ? ',' : thousands_sep;
-    let dec = (typeof dec_point === 'undefined') ? '.' : dec_point;
-    let s;
-    let toFixedFix = function (n, prec) {
-        let k = Math.pow(10, prec);
-        return '' + Math.round(n * k) / k;
-    };
-    // Fix for IE parseFloat(0.55).toFixed(0) = 0;
-    s = (prec ? toFixedFix(n, prec) : '' + Math.round(n)).split('.');
-    if (s[0].length > 3) {
-        s[0] = s[0].replace(/\B(?=(?:\d{3})+(?!\d))/g, sep);
-    }
-    if ((s[1] || '').length < prec) {
-        s[1] = s[1] || '';
-        s[1] += new Array(prec - s[1].length + 1).join('0');
-    }
-    return s.join(dec);
-}
+const amountFormat = new Intl.NumberFormat("en", { maximumFractionDigits: 3 });
+const smallAmountFormat = new Intl.NumberFormat("en", { maximumSignificantDigits: 3 });
 
-function chartDefinition(type, labels, values, unit, show_legend) {
-
-
+function chartDefinition(type, labels, values, unit) {
     switch (type) {
         case 'barchart':
-            return barChartDefinition(labels, values, unit, show_legend);
         case 'stacked_barchart':
-            return barChartDefinition(labels, values, unit, show_legend);
+            return barChartDefinition(labels, values, unit);
     }
-
 }
 
-function barChartDefinition(xlabels, data, unit, show_legend) {
-
+function barChartDefinition(xlabels, data, unit) {
     const bg_colors = [
         "#04555e",
         "#943329",
@@ -52,10 +25,7 @@ function barChartDefinition(xlabels, data, unit, show_legend) {
     ]
 
     for (let i = 0; i < data.length; i++) {
-        data[i]['backgroundColor'] = bg_colors[i]
-        data[i]['backgroundColor'] = bg_colors[i]
-        // data[i]['hoverBackgroundColor'] = TODO
-        // data[i]['borderColor'] = TODO
+        data[i].backgroundColor = bg_colors[i % bg_colors.length];
     }
 
     return {
@@ -75,16 +45,6 @@ function barChartDefinition(xlabels, data, unit, show_legend) {
             },
             legend: {
                 display: false
-            },
-            legendCallback: chart => {
-                let html = '<ul class="feedstock-summary-legend">'
-                chart.data.datasets.forEach((ds, i) => {
-                    html += '<li>' +
-                        '<div class="feedstock-summary-legend-swatch feedstock-summary-legend-swatch-' + (i % 6) + '"></div>' +
-                        '<span class="feedstock-summary-legend-label">' + ds.label + '</span>' +
-                        '</li>'
-                })
-                return html += '</ul>'
             },
             maintainAspectRatio: false,
             scales: {
@@ -135,7 +95,9 @@ function barChartDefinition(xlabels, data, unit, show_legend) {
                 callbacks: {
                     label: function (tooltipItem, chart) {
                         const datasetLabel = chart.datasets[tooltipItem.datasetIndex].label || '';
-                        return datasetLabel + ': ' + number_format(tooltipItem.yLabel) + ' ' + unit;
+                        const amount = tooltipItem.yLabel;
+                        const format = Math.abs(amount) < 1 ? smallAmountFormat : amountFormat;
+                        return `${datasetLabel}: ${format.format(amount)} ${unit}`.trim();
                     }
                 }
             },

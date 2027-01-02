@@ -36,6 +36,12 @@ class BaseKind(models.TextChoices):
     DIRECT = "direct", "Directly entered amount"
 
 
+class MassBasis(models.TextChoices):
+    UNSPECIFIED = "unspecified", "Unspecified"
+    FRESH = "fresh", "Fresh matter"
+    DRY = "dry", "Dry matter"
+
+
 class FactorOrigin(models.TextChoices):
     MANUAL = "manual", "Entered by user"
     LIBRARY = "library", "Factor library"
@@ -374,6 +380,10 @@ def _chain(spec):
     ]
 
 
+def _total(value, unit):
+    return {"kind": "total", "name": "Total production", "value": value, "unit": unit}
+
+
 def _append_deviation(result, deviation, unit):
     if deviation is not None:
         result["aggregated_values"].append(
@@ -642,9 +652,7 @@ def _evaluate_per_feature(spec, catchment_geom):
             else None
         )
 
-    aggregated_values.append(
-        {"name": "Total production", "value": total_production, "unit": unit}
-    )
+    aggregated_values.append(_total(total_production, unit))
     result = {
         "aggregated_values": aggregated_values,
         "aggregated_distributions": [distribution.serialize()] if distribution else [],
@@ -663,7 +671,7 @@ def _apply_temporal_and_composition(spec, result):
         return
 
     total_entry = next(
-        (v for v in result["aggregated_values"] if v["name"] == "Total production"),
+        (v for v in result["aggregated_values"] if v.get("kind") == "total"),
         None,
     )
     if total_entry is None:
@@ -735,6 +743,7 @@ def _apply_temporal_and_composition(spec, result):
             result["aggregated_values"].append(
                 {
                     "name": m.component.name,
+                    "component": m.component.pk,
                     "value": float(m.fraction) * total_production,
                     "unit": unit,
                 }
@@ -754,7 +763,7 @@ def _feature_count(spec, catchment_geom):
     result = {
         "aggregated_values": [
             {"name": "Count", "value": len(geometries), "unit": ""},
-            {"name": "Total production", "value": total, "unit": unit},
+            _total(total, unit),
         ],
         "aggregated_distributions": [],
         "features": [{"geom": geom, "production": per_feature} for geom in geometries],
@@ -803,9 +812,7 @@ def _area(spec, catchment_geom):
         if deviation is not None:
             feature["production_standard_deviation"] = deviation
         result["features"].append(feature)
-    result["aggregated_values"].append(
-        {"name": "Total production", "value": total, "unit": unit}
-    )
+    result["aggregated_values"].append(_total(total, unit))
     _append_deviation(
         result,
         InventoryAlgorithms._production_deviation(total_area_m2, "meter ** 2", factors),
@@ -831,7 +838,7 @@ def _column_sum(spec, catchment_geom):
     result = {
         "aggregated_values": [
             {"name": "Sum", "value": total_value, "unit": base_unit},
-            {"name": "Total production", "value": total, "unit": unit},
+            _total(total, unit),
         ],
         "aggregated_distributions": [],
         "features": [],
@@ -869,7 +876,7 @@ def _direct(spec, catchment_geom):
         feature["production_standard_deviation"] = deviation
     result = {
         "aggregated_values": [
-            {"name": "Total production", "value": total, "unit": unit},
+            _total(total, unit),
         ],
         "aggregated_distributions": [],
         "features": [feature],

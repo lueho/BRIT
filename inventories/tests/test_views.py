@@ -10,7 +10,6 @@ from django.test import Client, SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils.html import escapejs
 
-from layer_manager.models import Layer
 from maps.models import Catchment, GeoDataset, Region
 from materials.models import Material, SampleSeries
 from utils.object_management.models import User
@@ -26,6 +25,7 @@ from ..models import (
     InventoryAlgorithmParameter,
     InventoryAlgorithmParameterValue,
     InventoryStream,
+    Layer,
     RunningTask,
     Scenario,
     ScenarioInventoryConfiguration,
@@ -2335,7 +2335,7 @@ class ScenarioResultMapTestCase(TestCase):
         self.private_layer = self.create_layer(self.private_scenario)
 
     def create_layer(self, scenario, total=100.0, yields=(12.5,)):
-        layer, _ = Layer.objects.create_or_replace(
+        layer = Layer.objects.create_or_replace(
             name="Result layer",
             scenario=scenario,
             feedstock=self.feedstock,

@@ -115,6 +115,9 @@ class NantesGreenhouseProductionTestCase(TestCase):
         self.assertEqual(aggregated_value(result, "Total growth area"), 5.0)
         self.assertEqual(aggregated_value(result, "Total production"), 2.5)
         self.assertEqual(
+            sorted(f["production"] for f in result["features"]), [1.0, 1.5]
+        )
+        self.assertEqual(
             [value["unit"] for value in result["aggregated_values"]],
             ["", "ha", "Mg/a"],
         )
@@ -124,10 +127,17 @@ class NantesGreenhouseProductionTestCase(TestCase):
         outside = self._greenhouse(surface_ha=5.0)
         outside.geom = Point(-0.5, 47.5, srid=4326)
         outside.save(update_fields=["geom"])
+        unlocated = self._greenhouse(surface_ha=8.0)
+        unlocated.geom = None
+        unlocated.save(update_fields=["geom"])
 
         result = self._run()
 
         self.assertEqual(len(result["features"]), 2)
+        self.assertEqual(
+            {f["geom"].x: f.get("production") for f in result["features"]},
+            {-1.5: 1.0, -0.5: None},
+        )
         self.assertEqual(
             aggregated_value(result, "Number of considered greenhouses"), 1
         )

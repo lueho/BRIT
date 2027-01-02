@@ -17,10 +17,14 @@
                 <strong>Feedstock:</strong><br>
                 {{ object.feedstock.name }}
             </p>
-            {% if object.geodataset %}
+            <p class="card-text">
+                <strong>Mass basis:</strong><br>
+                {{ object.get_mass_basis_display }}
+            </p>
+            {% if dataset_label %}
             <p class="card-text">
                 <strong>Dataset:</strong><br>
-                {{ object.geodataset.name }}
+                {{ dataset_label }}
             </p>
             {% endif %}
             <p class="card-text">
@@ -39,10 +43,13 @@
             <strong>Results</strong>
         </div>
         <div class="card-body collapse show" id="results-card-body">
-                {% for aggval in object.layeraggregatedvalue_set.all %}
+                {% for aggval in object.aggregates %}
                     <p class="card-text">
                         <strong>{{ aggval.name }}:</strong><br>
-                        {{ aggval.value }} {{ aggval.unit }}
+                        {{ aggval.amount }} {{ aggval.unit }}
+                        {% if aggval.standard_deviation is not None %}
+                            <br>Standard deviation: {{ aggval.standard_deviation }} {{ aggval.unit }}
+                        {% endif %}
                     </p>
                 {% endfor %}
         </div>

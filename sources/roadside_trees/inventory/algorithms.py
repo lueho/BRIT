@@ -30,8 +30,8 @@ class InventoryAlgorithms(InventoryAlgorithmsBase):
         production.update(value=production["value"] * kg_per_result_unit, unit="kg")
         for feature in result["features"]:
             feature["area"] = feature.pop("area_ha") * 10000
-            feature["yield_average"] = feature.pop("production") * kg_per_result_unit
-        result.pop("geom_type")
+            feature["production"] *= kg_per_result_unit
+            feature["yield_average"] = feature["production"]
         return result
 
     @classmethod
@@ -65,12 +65,10 @@ class InventoryAlgorithms(InventoryAlgorithmsBase):
         )
         result = evaluator.evaluate(spec, catchment.geom)
         for feature in result["features"]:
-            feature.pop("production")
             feature["point_yield_average"] = point_yield["value"]
             feature["point_yield_standard_deviation"] = point_yield[
                 "standard_deviation"
             ]
-        result.pop("geom_type")
         return result
 
 
