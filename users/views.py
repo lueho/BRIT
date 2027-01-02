@@ -9,13 +9,15 @@ from django.contrib.auth.mixins import (
 )
 from django.contrib.auth.models import User
 from django.contrib.sites.shortcuts import get_current_site
-from django.db import transaction
-from django.http import HttpResponseRedirect
+from django.db import IntegrityError, connection, transaction
+from django.db.models import ProtectedError, RestrictedError
+from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import redirect
 from django.urls import reverse, reverse_lazy
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import DeleteView, TemplateView, View
 from django_tomselect.autocompletes import AutocompleteModelView
+from psycopg2.errors import ForeignKeyViolation
 from registration.backends.default.views import (
     RegistrationView as BaseRegistrationView,
 )
@@ -23,7 +25,7 @@ from registration.backends.default.views import (
     ResendActivationView as BaseResendActivationView,
 )
 
-from utils.modal import BSModalLoginView
+from utils.modal import BSModalLoginView, is_ajax
 from utils.object_management.policy import is_admin
 
 from .forms import CustomAuthenticationForm
@@ -125,6 +127,34 @@ class UserDeleteView(LoginRequiredMixin, UserPassesTestMixin, DeleteView):
     def test_func(self):
         user = self.request.user
         return user.pk == self.kwargs.get("pk") or is_admin(user)
+
+    def post(self, request, *args, **kwargs):
+        # The profile modal validates by AJAX before submitting the form.
+        if is_ajax(request):
+            return HttpResponse(status=204)
+        return self.delete(request, *args, **kwargs)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            with transaction.atomic():
+                response = super().delete(request, *args, **kwargs)
+                # Disabled apps retain deferred foreign keys outside Django's
+                # deletion collector. Check them before leaving the savepoint.
+                connection.check_constraints()
+                return response
+        except IntegrityError as exc:
+            if not isinstance(
+                exc, (ProtectedError, RestrictedError)
+            ) and not isinstance(exc.__cause__, ForeignKeyViolation):
+                raise
+            messages.error(
+                request,
+                _(
+                    "This account is still linked to saved records and could not be deleted. "
+                    "Ask a site administrator to review those links."
+                ),
+            )
+            return redirect("user_profile")
 
 
 class UserProfileView(LoginRequiredMixin, TemplateView):
