@@ -1170,6 +1170,16 @@ class HiddenDatasetColumnPolicyTestCase(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(InventoryStream.objects.exists())
 
+    def test_functions_api_omits_lookup_tables_keyed_on_hidden_columns(self):
+        usable = FactorLookupTable.objects.create(
+            owner=self.user, name="By crop", key_columns=["crop"], unit=""
+        )
+        FactorLookupTable.objects.create(
+            owner=self.user, name="By secret", key_columns=["secret_note"], unit=""
+        )
+        tables = self._functions()["lookup_tables"]
+        self.assertEqual([t["id"] for t in tables], [usable.pk])
+
     def test_lookup_table_keyed_on_hidden_column_returns_400(self):
         table = FactorLookupTable.objects.create(
             owner=self.user,

@@ -394,6 +394,16 @@ CUSTOM_PARAMETER_VALUE = "custom"
 KWARG_NAME_PATTERN = re.compile(r"^[A-Za-z_]\w{0,27}$")
 
 
+def _hidden_lookup_key_columns(adapter, key_columns):
+    """Lookup table key columns the dataset's column policy does not expose."""
+    from .algorithms import InventoryAlgorithms
+
+    if not getattr(adapter, "uses_local_relation", False):
+        return []
+    visible = InventoryAlgorithms.visible_relation_columns(adapter)
+    return sorted(set(key_columns) - visible)
+
+
 def _parse_kwarg_rows(request, geodataset=None):
     """Parse the factor rows of the stream add-inventory form.
 
@@ -500,14 +510,11 @@ def _parse_kwarg_rows(request, geodataset=None):
             try:
                 adapter = get_dataset_runtime_adapter(geodataset)
                 InventoryAlgorithms._validate_columns(adapter, table.key_columns)
-                if getattr(adapter, "uses_local_relation", False):
-                    hidden = set(table.key_columns) - (
-                        InventoryAlgorithms.visible_relation_columns(adapter)
+                hidden = _hidden_lookup_key_columns(adapter, table.key_columns)
+                if hidden:
+                    raise ImproperlyConfigured(
+                        f"Unknown feature filter column '{hidden[0]}'."
                     )
-                    if hidden:
-                        raise ImproperlyConfigured(
-                            f"Unknown feature filter column '{sorted(hidden)[0]}'."
-                        )
             except ImproperlyConfigured as exc:
                 raise InvalidParameterValue(
                     f"Lookup table '{table.name}' is incompatible with this dataset: {exc}"
@@ -1168,6 +1175,10 @@ class GeoDatasetFunctionsAPIView(LoginRequiredMixin, APIView):
                         ).values("inventory_algorithm_id")
                     )
         try:
+            adapter = get_dataset_runtime_adapter(geodataset)
+        except ImproperlyConfigured:
+            adapter = None
+        try:
             columns = InventoryAlgorithms.feature_columns(geodataset)
         except Exception:
             columns = []
@@ -1233,6 +1244,8 @@ class GeoDatasetFunctionsAPIView(LoginRequiredMixin, APIView):
                         "unit": t.unit,
                     }
                     for t in lookup_tables_qs[:100]
+                    if adapter is None
+                    or not _hidden_lookup_key_columns(adapter, t.key_columns)
                 ],
                 "temporal_profiles": [
                     {"id": p.pk, "name": p.name} for p in temporal_profiles_qs[:100]
