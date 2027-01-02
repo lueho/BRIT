@@ -46,6 +46,13 @@ class ResultValueAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         return super().get_queryset(request).filter(layer__staged=False)
 
+    def save_model(self, request, obj, form, change):
+        # Explicitly clearing attribution differs from deleting the source.
+        if "component" in form.changed_data and obj.component_id is None:
+            obj.source_component_id = None
+            obj.component_name = ""
+        super().save_model(request, obj, form, change)
+
 
 class _InventoryDependencyAdminMixin:
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):

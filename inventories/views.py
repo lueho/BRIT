@@ -301,6 +301,7 @@ class ScenarioMapMixin(MapMixin):
         return self._visible_feature_id(Catchment, self.object.catchment_id)
 
 
+@method_decorator(never_cache, name="dispatch")
 class ScenarioDetailView(ScenarioMapMixin, UserCreatedObjectDetailView):
     """Summary of the Scenario with complete configuration. Page for final review, which also contains the
     'run' button."""
@@ -1294,6 +1295,7 @@ class InventoryAlgorithmParametersAPIView(APIView):
 
 
 @login_required
+@never_cache
 def download_scenario_summary(request, scenario_pk):
     scenario = get_object_or_404(
         filter_queryset_for_user(Scenario.objects.all(), request.user),
@@ -1373,6 +1375,7 @@ class ResultLayerVersionAPI(APIView):
         return mark_private_result_uncacheable(response, layer)
 
 
+@method_decorator(never_cache, name="dispatch")
 class ScenarioResultView(ScenarioMapMixin, UserCreatedObjectDetailView):
     """
     View with summaries of the results of each algorithm and a total summary.
@@ -1460,6 +1463,7 @@ class ScenarioEvaluationStatusView(UserCreatedObjectDetailView):
         )
 
 
+@method_decorator(never_cache, name="dispatch")
 class ScenarioResultDetailMapView(MapMixin, DetailView):
     """View of an individual result map in large size"""
 
@@ -1551,6 +1555,7 @@ class ScenarioResultLayerMapView(ScenarioResultDetailMapView):
 
 
 @login_required
+@never_cache
 def download_scenario_result_summary(request, scenario_pk):
     scenario = get_object_or_404(
         filter_queryset_for_user(Scenario.objects.all(), request.user),

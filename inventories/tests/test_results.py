@@ -239,24 +239,79 @@ class FixedResultTests(StreamTestBase):
             (value.source_component_id, value.component_name), (bark.pk, "Bark")
         )
 
+    def edit_result_value(self, value, **changes):
+        self.client.force_login(User.objects.create_superuser(username="result-editor"))
+        return self.client.post(
+            reverse("admin:inventories_resultvalue_change", args=[value.pk]),
+            {
+                "layer": value.layer_id,
+                "kind": value.kind,
+                "name": value.name,
+                "unit": value.unit,
+                "amount": value.amount,
+                "component": value.component_id or "",
+                "timestep": value.timestep_id or "",
+                "standard_deviation": "",
+                "_save": "Save",
+                **changes,
+            },
+        )
+
+    def seasonal_value(self):
+        calendar = TemporalDistribution.objects.create(name="Harvest")
+        return self.store(self.direct_stream()).result_values.create(
+            kind="seasonal",
+            name="Seasonal production",
+            component=MaterialComponent.objects.create(name="Wood"),
+            timestep=Timestep.objects.create(name="Autumn", distribution=calendar),
+            amount=12,
+            unit="Mg/a",
+        )
+
+    def test_admin_clearing_a_component_removes_its_attribution(self):
+        value = self.seasonal_value()
+        response = self.edit_result_value(value, component="")
+        self.assertEqual(response.status_code, 302)
+        value.refresh_from_db()
+        self.assertIsNone(value.component_id)
+        result = ScenarioResult(self.scenario)
+        (series,) = result.seasonal_production_per_component()
+        self.assertEqual(series.label, self.material.name)
+        (step,) = result.summary_dict()["timesteps"]
+        (entry,) = step["composition"]["materials"]
+        self.assertIsNone(entry["component"])
+        self.assertIsNone(entry["component_id"])
+        self.assertEqual(entry["amount"], 12)
+
+    def test_admin_amount_edit_keeps_a_deleted_component_snapshot(self):
+        value = self.seasonal_value()
+        component_id = value.component_id
+        value.component.delete()
+        value.refresh_from_db()
+        response = self.edit_result_value(value, amount="14")
+        self.assertEqual(response.status_code, 302)
+        value.refresh_from_db()
+        self.assertEqual(value.amount, 14)
+        self.assertEqual(value.source_component_id, component_id)
+        self.assertEqual(value.component_name, "Wood")
+
+    def test_admin_cannot_remove_the_timestep_from_a_seasonal_amount(self):
+        value = self.seasonal_value()
+        step = value.timestep_id
+        response = self.edit_result_value(value, timestep="")
+        self.assertEqual(response.status_code, 200)
+        self.assertFormError(
+            response.context["adminform"].form,
+            "timestep",
+            "Seasonal results require a timestep.",
+        )
+        value.refresh_from_db()
+        self.assertEqual(value.timestep_id, step)
+
     def test_admin_can_edit_a_total_without_a_component_step_or_uncertainty(self):
         layer = self.store(self.direct_stream())
         total = layer.result_values.get(kind="total")
-        self.client.force_login(User.objects.create_superuser(username="result-editor"))
-        response = self.client.post(
-            reverse("admin:inventories_resultvalue_change", args=[total.pk]),
-            {
-                "layer": layer.pk,
-                "kind": total.kind,
-                "name": total.name,
-                "unit": total.unit,
-                "amount": "45.5",
-                "component": "",
-                "timestep": "",
-                "standard_deviation": "",
-                "_save": "Save",
-            },
-        )
+        response = self.edit_result_value(total, amount="45.5")
         self.assertRedirects(
             response,
             reverse("admin:inventories_resultvalue_changelist"),
@@ -689,7 +744,10 @@ class FixedResultTests(StreamTestBase):
                 self.assertNotContains(response, self.dataset.name)
         self.client.force_login(self.scenario.owner)
         for url in urls:
-            self.assertContains(self.client.get(url), self.dataset.name)
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertContains(response, self.dataset.name)
+                self.assertIn("no-store", response.headers.get("Cache-Control", ""))
 
     def test_map_distinguishes_missing_production_from_explicit_null_and_zero(self):
         stream = self.direct_stream()

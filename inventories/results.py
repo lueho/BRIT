@@ -4,6 +4,7 @@ import re
 from itertools import batched
 
 from django.contrib.gis.db import models
+from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 from django.urls import reverse
@@ -353,6 +354,11 @@ class ResultValue(models.Model):
                 name="inventory_one_total_per_step",
             ),
         ]
+
+    def clean(self):
+        super().clean()
+        if self.kind == self.Kind.SEASONAL and self.timestep_id is None:
+            raise ValidationError({"timestep": "Seasonal results require a timestep."})
 
     def snapshot_component(self, component):
         self.source_component_id = component.pk

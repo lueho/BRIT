@@ -2478,18 +2478,35 @@ class ScenarioResultMapTestCase(TestCase):
         ]
         self.assertNotEqual(new_version, version)
 
-    def test_private_result_layer_responses_are_not_cacheable(self):
+    def test_private_scenario_pages_downloads_and_map_data_are_not_cacheable(self):
         self.client.force_login(self.owner)
+        pk = self.private_scenario.pk
         for url in (
+            reverse("scenario-detail", args=[pk]),
+            reverse("scenario-result", args=[pk]),
+            reverse("scenario-download-summary", args=[pk]),
+            reverse("scenario-download-result-summary", args=[pk]),
+            self.map_url(self.private_scenario),
+            self.private_layer.feature_table_url(),
             self.geojson_url(self.private_layer),
             self.version_url(self.private_layer),
         ):
-            response = self.client.get(url)
-            self.assertIn("no-store", response.headers.get("Cache-Control", ""))
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                policy = response.headers.get("Cache-Control", "")
+                self.assertIn("no-store", policy)
+                self.assertIn("private", policy)
 
     def test_published_result_layer_responses_are_cacheable(self):
-        response = self.client.get(self.geojson_url(self.published_layer))
-        self.assertNotIn("no-store", response.headers.get("Cache-Control", ""))
+        for url in (
+            self.geojson_url(self.published_layer),
+            self.version_url(self.published_layer),
+        ):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn("no-store", response.headers.get("Cache-Control", ""))
 
     def test_result_page_links_to_result_map(self):
         self.published_scenario.set_status(ScenarioStatus.Status.FINISHED)
