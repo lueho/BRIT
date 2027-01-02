@@ -19,9 +19,10 @@ Apps declare `INITIALIZATION_DEPENDENCIES` to express ordering (e.g., materials 
 
 `inventories.0016_fixed_results` creates the fixed tables. The subsequent
 `layer_manager.0009_fixed_results` transfers the existing live and staged
-layers, values and PostGIS features, then removes the old tables. Keep
-`layer_manager` installed for its migration history. A fresh database needs no
-special setup.
+layers, values and PostGIS features, then removes the old tables.
+`inventories.0017_result_component_snapshots` records the component IDs and
+names on those values. Keep `layer_manager` installed for its migration
+history. A fresh database needs no special setup.
 
 1. Stop new evaluations and let all queued and running evaluation tasks finish.
    Stop old workers and take the old web application out of service before the
@@ -34,6 +35,13 @@ special setup.
 4. Check an existing scenario's totals, map and seasonal data before resuming
    evaluations with the new web and worker versions. No re-evaluation is needed
    to view existing results. Summary-only layers have no geometry to copy.
+
+Some old map keys end in a sample series ID rather than a material ID. If
+the series was deleted, the transfer checks the registered scenario and
+method, the absence of a run ID or conflicting configuration, and the exact
+PostGIS geometry and attribute definitions before accepting the old key.
+Legacy seasonal shares used zero as a placeholder for missing uncertainty;
+these export as `null`, while nonzero deviations retain their scaled values.
 
 The transfer is **irreversible**: after it completes, rolling back requires
 restoring the pre-upgrade database backup together with the old application.

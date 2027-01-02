@@ -26,21 +26,9 @@ def _flow_unit(unit):
     return unit or "", 1
 
 
-def _matches_legacy_table(apps, alias, layer):
-    prefix = f"result_of_scenario_{layer.scenario_id}_"
-    if layer.algorithm_id is None:
-        # Deleting the source stream sets its FK to NULL on the historical result.
-        stream_id = layer.stream_id or r"[0-9]+"
-        if re.fullmatch(rf"{prefix}stream_{stream_id}(?:_alt)?", layer.table_name):
-            return True
-    match = re.fullmatch(
-        rf"{prefix}algorithm_([0-9]+)_feedstock_([0-9]+)(?:_alt)?", layer.table_name
-    )
-    # Older keys used the sample series ID before feedstock became Material.
-    if not match or int(match[2]) not in (layer.feedstock_id, layer.sample_series_id):
-        return False
+def _matches_algorithm(apps, alias, layer, algorithm_id):
     if layer.algorithm_id is not None:
-        return int(match[1]) == layer.algorithm_id
+        return algorithm_id == layer.algorithm_id
 
     # The generic inventory conversion kept the old table and method name,
     # replacing only the algorithm FK with a stream on the same dataset.
@@ -58,7 +46,7 @@ def _matches_legacy_table(apps, alias, layer):
         and apps.get_model("inventories", "InventoryAlgorithm")
         .objects.using(alias)
         .filter(
-            pk=int(match[1]),
+            pk=algorithm_id,
             source_module="inventories.algorithms",
             function_name=layer.name,
             geodataset_id=stream.geodataset_id,
@@ -67,13 +55,81 @@ def _matches_legacy_table(apps, alias, layer):
     )
 
 
+def _matches_deleted_series(apps, db, layer, algorithm_id, series_id):
+    # The series-to-material switch predated run IDs. SET_NULL removed the
+    # series, but the unique table registration and column definitions remain.
+    if layer.sample_series_id is not None or layer.run_id is not None:
+        return False
+    if (
+        apps.get_model("materials", "SampleSeries")
+        .objects.using(db.alias)
+        .filter(pk=series_id)
+        .exists()
+    ):
+        return False
+    if (
+        apps.get_model("inventories", "ScenarioInventoryConfiguration")
+        .objects.using(db.alias)
+        .filter(
+            scenario_id=layer.scenario_id,
+            inventory_algorithm_id=algorithm_id,
+            feedstock_id=series_id,
+        )
+        .exists()
+    ):
+        return False
+
+    fields = (
+        apps.get_model("layer_manager", "LayerField")
+        .objects.using(db.alias)
+        .filter(layer=layer.pk)
+        .values_list("field_name", "data_type")
+    )
+    types = {
+        "float": "double precision",
+        "int": "integer",
+        "str": "character varying(200)",
+    }
+    expected = {name: types.get(kind) for name, kind in fields}
+    expected["geom"] = f"geometry({layer.geom_type},4326)"
+    with db.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT attname, format_type(atttypid, atttypmod)
+            FROM pg_attribute
+            WHERE attrelid = to_regclass(%s) AND attnum > 0 AND NOT attisdropped
+            """,
+            [layer.table_name],
+        )
+        actual = dict(cursor.fetchall())
+    return actual.pop("id", None) in ("integer", "bigint") and actual == expected
+
+
+def _matches_legacy_table(apps, db, layer):
+    prefix = f"result_of_scenario_{layer.scenario_id}_"
+    if layer.algorithm_id is None:
+        # Deleting the source stream sets its FK to NULL on the historical result.
+        stream_id = layer.stream_id or r"[0-9]+"
+        if re.fullmatch(rf"{prefix}stream_{stream_id}(?:_alt)?", layer.table_name):
+            return True
+    match = re.fullmatch(
+        rf"{prefix}algorithm_([0-9]+)_feedstock_([0-9]+)(?:_alt)?", layer.table_name
+    )
+    if not match or not _matches_algorithm(apps, db.alias, layer, int(match[1])):
+        return False
+    # Older keys used the sample series ID before feedstock became Material.
+    if int(match[2]) in (layer.feedstock_id, layer.sample_series_id):
+        return True
+    return _matches_deleted_series(apps, db, layer, int(match[1]), int(match[2]))
+
+
 def _move_features(apps, schema_editor, layer, scale, tables, function_name):
     db = schema_editor.connection
     name = layer.table_name
     if name[: db.ops.max_name_length()] not in tables:
         # Some historical layers only have a summary, not a physical table.
         return
-    if not _matches_legacy_table(apps, db.alias, layer):
+    if not _matches_legacy_table(apps, db, layer):
         raise ValueError(f"Unexpected legacy inventory table for layer {layer.pk}.")
     amount_key = {
         "sotasen_grass_to_protein": "dry_matter_mg_a",
@@ -208,7 +264,10 @@ def move_results(apps, schema_editor):
                     component_id=item.component_id,
                     amount=item.average * scale,
                     unit=unit,
-                    standard_deviation=float(item.standard_deviation) * scale,
+                    # The old writer always supplied 0.0 for unknown uncertainty.
+                    standard_deviation=float(item.standard_deviation) * scale
+                    if item.standard_deviation
+                    else None,
                 )
             )
         value_model.objects.using(db.alias).bulk_create(values)

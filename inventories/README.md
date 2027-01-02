@@ -75,6 +75,8 @@ replaces the previous results in one transaction; a failed run leaves them intac
 - `ResultValue` stores totals, supporting measures, component amounts and
   seasonal amounts. An empty `process_step` denotes the source. Charts and
   summaries add only source totals, never their breakdowns or process outputs.
+  Component IDs and names are snapshots: deleting a component clears its live
+  reference without removing past amounts or merging same-named chart series.
 - Comparable mass flows use `Mg/a`. A mass without a period retains its unit.
   Different units or mass bases are not added together. Timestep exports contain
   the actual reported amounts, not a copy of annual production for each period.

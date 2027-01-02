@@ -178,6 +178,96 @@ class FixedResultTests(StreamTestBase):
         self.assertEqual(exported["component"], "Wood")
         self.assertEqual(exported["standard_deviation"], 0.0125)
 
+    def test_deleting_components_preserves_annual_and_seasonal_breakdowns(self):
+        calendar = TemporalDistribution.objects.create(name="Harvest")
+        step = Timestep.objects.create(name="Autumn", distribution=calendar)
+        stream = self.direct_stream()
+        results = stream.evaluate()
+        shares = []
+        components = {}
+        for owner, amount in ((self.scenario.owner, 40), (self.material.owner, 60)):
+            wood = MaterialComponent.objects.create(name="Wood", owner=owner)
+            components[wood.pk] = amount
+            results["aggregated_values"].append(
+                {
+                    "name": wood.name,
+                    "component": wood.pk,
+                    "value": amount,
+                    "unit": "Mg/a",
+                }
+            )
+            shares.append(
+                {"component": wood.pk, "average": amount, "standard_deviation": 0}
+            )
+        results["aggregated_distributions"] = [
+            {"name": "Harvest", "sets": [{"timestep": step.pk, "shares": shares}]}
+        ]
+        layer = self.store(stream, results)
+        MaterialComponent.objects.filter(pk__in=components).delete()
+        self.assertFalse(layer.result_values.filter(component__isnull=False).exists())
+        result = ScenarioResult(self.scenario)
+        charts = result.get_charts()
+        annual = charts["componentBarChart0"]
+        self.assertEqual(len(set(annual["labels"])), 2)
+        self.assertEqual(annual["data"][0]["data"], [40, 60])
+        series = result.seasonal_production_per_component()
+        self.assertEqual([s.data for s in series], [{"Autumn": 40}, {"Autumn": 60}])
+        exported = result.summary_dict()["timesteps"][0]["composition"]["materials"]
+        self.assertEqual({v["component_id"]: v["amount"] for v in exported}, components)
+        self.assertEqual({v["component"] for v in exported}, {"Wood"})
+        self.assertEqual({v["standard_deviation"] for v in exported}, {0})
+        self.assertEqual(result.total_production().data, {"Total": 100})
+
+    def test_partial_edits_only_change_the_snapshot_when_saving_the_component(self):
+        layer = self.store(self.direct_stream())
+        wood = MaterialComponent.objects.create(name="Wood")
+        bark = MaterialComponent.objects.create(name="Bark")
+        value = layer.result_values.create(
+            kind="component", name="Fraction", component=wood, amount=12, unit="Mg/a"
+        )
+        value.component = bark
+        value.amount = 10
+        value.save(update_fields=["amount"])
+        value.refresh_from_db()
+        self.assertEqual(
+            (value.source_component_id, value.component_name), (wood.pk, "Wood")
+        )
+        value.component = bark
+        value.save(update_fields=["component"])
+        value.refresh_from_db()
+        self.assertEqual(
+            (value.source_component_id, value.component_name), (bark.pk, "Bark")
+        )
+
+    def test_admin_can_edit_a_total_without_a_component_step_or_uncertainty(self):
+        layer = self.store(self.direct_stream())
+        total = layer.result_values.get(kind="total")
+        self.client.force_login(User.objects.create_superuser(username="result-editor"))
+        response = self.client.post(
+            reverse("admin:inventories_resultvalue_change", args=[total.pk]),
+            {
+                "layer": layer.pk,
+                "kind": total.kind,
+                "name": total.name,
+                "unit": total.unit,
+                "amount": "45.5",
+                "component": "",
+                "timestep": "",
+                "standard_deviation": "",
+                "_save": "Save",
+            },
+        )
+        self.assertRedirects(
+            response,
+            reverse("admin:inventories_resultvalue_changelist"),
+            fetch_redirect_response=False,
+        )
+        total.refresh_from_db()
+        self.assertEqual(total.amount, 45.5)
+        self.assertIsNone(total.component_id)
+        self.assertIsNone(total.timestep_id)
+        self.assertIsNone(total.standard_deviation)
+
     def test_component_charts_show_source_values_separately_per_layer(self):
         wood = MaterialComponent.objects.create(name="Wood")
         for basis, amount in (("fresh", 100), ("dry", 45)):

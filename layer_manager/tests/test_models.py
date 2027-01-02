@@ -6,7 +6,171 @@ from django.db.migrations.exceptions import IrreversibleError
 from django.db.migrations.executor import MigrationExecutor
 
 from brit.tests.test_schema_only_bootstrap import ControlledDatabaseBootstrapBase
-from inventories.models import Layer
+from inventories.evaluations import ScenarioResult
+from inventories.models import Layer, Scenario
+from materials.models import MaterialComponent
+
+
+def _legacy_scenario(db):
+    executor = MigrationExecutor(db)
+    targets = [
+        node
+        for node in executor.loader.graph.leaf_nodes()
+        if node[0] not in {"inventories", "layer_manager"}
+    ] + [
+        ("inventories", "0015_step2_factors_lookups_profiles_templates"),
+        ("layer_manager", "0008_aggregated_value_unit_length"),
+    ]
+    executor.migrate(targets)
+    apps = executor.loader.project_state(targets).apps
+    owner = apps.get_model("auth", "User").objects.create(username="upgrade")
+    region = apps.get_model("maps", "Region").objects.create(name="Region", owner=owner)
+    scenario = apps.get_model("inventories", "Scenario").objects.create(
+        name="Scenario", region=region, owner=owner
+    )
+    material = apps.get_model("materials", "Material").objects.create(
+        name="Wood", owner=owner
+    )
+    return apps, targets, scenario, material
+
+
+class DeletedSeriesUpgradeTests(ControlledDatabaseBootstrapBase):
+    def test_deleted_series_key_requires_matching_legacy_metadata(self):
+        db = self._controlled_database()
+        apps, _, scenario, material = _legacy_scenario(db)
+        dataset = apps.get_model("maps", "GeoDataset").objects.create(
+            name="Parks", region=scenario.region, owner=scenario.owner
+        )
+        algorithm = apps.get_model("inventories", "InventoryAlgorithm").objects.create(
+            name="Parks", function_name="hamburg_park_production", geodataset=dataset
+        )
+        series = apps.get_model("materials", "SampleSeries").objects.create(
+            pk=material.pk + 10,
+            name="Old samples",
+            material=material,
+            owner=scenario.owner,
+        )
+        key = f"result_of_scenario_{scenario.pk}_algorithm_{algorithm.pk}_feedstock_{series.pk}_alt"
+        layer = apps.get_model("layer_manager", "Layer").objects.create(
+            name=algorithm.function_name,
+            scenario=scenario,
+            algorithm=algorithm,
+            feedstock=material,
+            geom_type="MultiPolygon",
+            table_name=key,
+        )
+        layer.layer_fields.create(field_name="yield_average", data_type="float")
+        with db.cursor() as cursor:
+            cursor.execute(
+                f'CREATE TABLE "{key}" (id serial PRIMARY KEY, geom geometry(MultiPolygon, 4326), '
+                "yield_average double precision)"
+            )
+            cursor.execute(
+                f'INSERT INTO "{key}" VALUES '  # noqa: S608
+                "(1, ST_Multi(ST_MakeEnvelope(1, 1, 2, 2, 4326)), 12)"
+            )
+
+        def reject_unrelated_table():
+            executor = MigrationExecutor(db)
+            with self.assertRaisesRegex(ValueError, f"table for layer {layer.pk}"):
+                executor.migrate(executor.loader.graph.leaf_nodes())
+            self.assertIn(key, db.introspection.table_names())
+
+        # A surviving series is not evidence of a deleted profile.
+        reject_unrelated_table()
+        layer.sample_series = series
+        layer.save(update_fields=["sample_series"])
+        series_id = series.pk
+        series.delete()
+        layer.refresh_from_db()
+        self.assertIsNone(layer.sample_series_id)
+        other = apps.get_model("materials", "Material").objects.create(
+            pk=series_id, name="Other", owner=scenario.owner
+        )
+        conflict = apps.get_model(
+            "inventories", "ScenarioInventoryConfiguration"
+        ).objects.create(
+            scenario=scenario,
+            feedstock=other,
+            inventory_algorithm=algorithm,
+            geodataset=dataset,
+        )
+        reject_unrelated_table()
+        conflict.delete()
+        layer.run_id = uuid4()
+        layer.save(update_fields=["run_id"])
+        reject_unrelated_table()
+        layer.run_id = None
+        layer.geom_type = "Point"
+        layer.save(update_fields=["run_id", "geom_type"])
+        reject_unrelated_table()
+        layer.geom_type = "MultiPolygon"
+        layer.save(update_fields=["geom_type"])
+        layer.layer_fields.update(field_name="other")
+        reject_unrelated_table()
+        layer.layer_fields.update(field_name="yield_average")
+
+        executor = MigrationExecutor(db)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+        migrated = Layer.objects.get(pk=layer.pk)
+        self.assertEqual(migrated.table_name, key)
+        self.assertIsNone(migrated.sample_series_id)
+        self.assertEqual(migrated.feedstock_id, material.pk)
+        self.assertEqual(migrated.features.get().amount, 12)
+        self.assertNotIn(key, db.introspection.table_names())
+
+
+class SeasonalUpgradeTests(ControlledDatabaseBootstrapBase):
+    def test_summary_distinguishes_placeholder_from_recorded_uncertainty(self):
+        db = self._controlled_database()
+        apps, _, scenario, material = _legacy_scenario(db)
+        calendar = apps.get_model(
+            "distributions", "TemporalDistribution"
+        ).objects.create(name="Harvest", owner=scenario.owner)
+        layer = apps.get_model("layer_manager", "Layer").objects.create(
+            name="Harvest",
+            scenario=scenario,
+            feedstock=material,
+            geom_type="Point",
+            table_name=f"result_of_scenario_{scenario.pk}_stream_1",
+        )
+        apps.get_model("layer_manager", "LayerAggregatedValue").objects.create(
+            layer=layer, name="Total production", value=250, unit="kg/year"
+        )
+        distribution = apps.get_model(
+            "layer_manager", "LayerAggregatedDistribution"
+        ).objects.create(layer=layer, name="Seasonal production", distribution=calendar)
+        component = apps.get_model("materials", "MaterialComponent").objects.create(
+            name="Wood fraction", type="component", owner=scenario.owner
+        )
+        for name, deviation in (("Spring", 0), ("Autumn", 2)):
+            step = apps.get_model("distributions", "Timestep").objects.create(
+                name=name, distribution=calendar, owner=scenario.owner
+            )
+            group = apps.get_model("layer_manager", "DistributionSet").objects.create(
+                aggregated_distribution=distribution, timestep=step
+            )
+            apps.get_model("layer_manager", "DistributionShare").objects.create(
+                distribution_set=group,
+                component=component,
+                average=125,
+                standard_deviation=deviation,
+            )
+        executor = MigrationExecutor(db)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+        MaterialComponent.objects.get(pk=component.pk).delete()
+        summary = ScenarioResult(Scenario.objects.get(pk=scenario.pk)).summary_dict()
+        self.assertEqual(
+            {
+                step["name"]: step["composition"]["materials"][0]["standard_deviation"]
+                for step in summary["timesteps"]
+            },
+            {"Spring": None, "Autumn": 0.002},
+        )
+        for step in summary["timesteps"]:
+            share = step["composition"]["materials"][0]
+            self.assertEqual(share["component_id"], component.pk)
+            self.assertEqual(share["component"], component.name)
 
 
 class ResultUpgradeTests(ControlledDatabaseBootstrapBase):
@@ -47,27 +211,8 @@ class ResultUpgradeTests(ControlledDatabaseBootstrapBase):
 
     def test_existing_maps_values_and_staged_run_survive(self):
         db = self._controlled_database()
-        executor = MigrationExecutor(db)
-        targets = [
-            node
-            for node in executor.loader.graph.leaf_nodes()
-            if node[0] not in {"inventories", "layer_manager"}
-        ] + [
-            ("inventories", "0015_step2_factors_lookups_profiles_templates"),
-            ("layer_manager", "0008_aggregated_value_unit_length"),
-        ]
-        executor.migrate(targets)
-        apps = executor.loader.project_state(targets).apps
-        owner = apps.get_model("auth", "User").objects.create(username="upgrade")
-        region = apps.get_model("maps", "Region").objects.create(
-            name="Region", owner=owner
-        )
-        scenario = apps.get_model("inventories", "Scenario").objects.create(
-            name="Scenario", region=region, owner=owner
-        )
-        material = apps.get_model("materials", "Material").objects.create(
-            name="Wood", owner=owner
-        )
+        apps, targets, scenario, material = _legacy_scenario(db)
+        owner, region = scenario.owner, scenario.region
         stream = apps.get_model("inventories", "InventoryStream").objects.create(
             scenario=scenario,
             material=material,

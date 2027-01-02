@@ -8,6 +8,8 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 from django.urls import reverse
 
+from materials.models import MaterialComponent
+
 from .algorithms import PRODUCTION_DEVIATION_NAME
 from .evaluator import MassBasis
 
@@ -218,6 +220,11 @@ class Layer(models.Model):
                             unit=unit,
                         )
                     )
+        component_ids = {v.component_id for v in values if v.component_id is not None}
+        components = MaterialComponent.objects.only("name").in_bulk(component_ids)
+        for value in values:
+            if value.component_id is not None:
+                value.snapshot_component(components[value.component_id])
         ResultValue.objects.bulk_create(values)
         return scales.get("", 1.0)
 
@@ -325,15 +332,17 @@ class ResultValue(models.Model):
     kind = models.CharField(max_length=12, choices=Kind.choices, default=Kind.METRIC)
     name = models.CharField(max_length=255)
     component = models.ForeignKey(
-        "materials.MaterialComponent", on_delete=models.CASCADE, null=True
+        MaterialComponent, on_delete=models.SET_NULL, blank=True, null=True
     )
+    source_component_id = models.PositiveIntegerField(editable=False, null=True)
+    component_name = models.CharField(max_length=255, editable=False, blank=True)
     timestep = models.ForeignKey(
-        "distributions.Timestep", on_delete=models.CASCADE, null=True
+        "distributions.Timestep", on_delete=models.CASCADE, blank=True, null=True
     )
     process_step = models.CharField(max_length=128, blank=True)
     amount = models.FloatField()
     unit = models.CharField(max_length=40, blank=True)
-    standard_deviation = models.FloatField(null=True)
+    standard_deviation = models.FloatField(blank=True, null=True)
 
     class Meta:
         ordering = ["pk"]
@@ -344,3 +353,20 @@ class ResultValue(models.Model):
                 name="inventory_one_total_per_step",
             ),
         ]
+
+    def snapshot_component(self, component):
+        self.source_component_id = component.pk
+        self.component_name = component.name
+
+    def save(self, *, update_fields=None, **kwargs):
+        if update_fields is not None:
+            update_fields = set(update_fields)
+        if (
+            (update_fields is None or {"component", "component_id"} & update_fields)
+            and self.component_id is not None
+            and self.component_id != self.source_component_id
+        ):
+            self.snapshot_component(self.component)
+            if update_fields is not None:
+                update_fields.update({"source_component_id", "component_name"})
+        super().save(update_fields=update_fields, **kwargs)

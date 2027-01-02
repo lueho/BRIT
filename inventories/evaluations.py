@@ -28,9 +28,7 @@ class ScenarioResult:
             .prefetch_related(
                 Prefetch(
                     "result_values",
-                    queryset=ResultValue.objects.select_related(
-                        "component", "timestep"
-                    ),
+                    queryset=ResultValue.objects.select_related("timestep"),
                 )
             )
             .order_by("pk")
@@ -133,11 +131,11 @@ class ScenarioResult:
         labels = _chart_labels({step.pk: step.name for step in self.timesteps})
         for value in self.seasonal:
             layer = value.layer
-            key = (layer.pk, value.component_id, value.name)
+            key = (layer.pk, value.source_component_id, value.name)
             if key not in series:
                 label = layer.feedstock.name
-                if value.component_id and value.component.name != label:
-                    label += f": {value.component.name}"
+                if value.component_name and value.component_name != label:
+                    label += f": {value.component_name}"
                 series[key] = DataSet(
                     label=label,
                     data=dict.fromkeys(labels.values(), 0.0),
@@ -170,8 +168,8 @@ class ScenarioResult:
                     "name": value.layer.feedstock.name,
                     "material_id": value.layer.feedstock_id,
                     "layer": value.layer_id,
-                    "component": value.component.name if value.component_id else None,
-                    "component_id": value.component_id,
+                    "component": value.component_name or None,
+                    "component_id": value.source_component_id,
                     "amount": value.amount,
                     "standard_deviation": value.standard_deviation,
                     "unit": value.unit,
