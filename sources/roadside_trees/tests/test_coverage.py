@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 from django.contrib.gis.geos import Point
 from django.db import connection
+from django.db.utils import OperationalError
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -10,6 +11,7 @@ from django.urls import reverse
 from maps.models import GeoDataset
 from maps.signals import get_geojson_cache
 from maps.tests.test_import_geodataset_points import PointBundleTestCase
+from sources.roadside_trees import coverage
 from sources.roadside_trees.models import HamburgRoadsideTrees
 
 
@@ -208,6 +210,82 @@ class PublishedRoadsideTreeTests(PointBundleTestCase):
         )
         self.assertEqual(self.client.get(url, {"height_min": 6}).json()["cells"], [])
         self.assertEqual(self.client.get(url).json()["cells"], [[1010, 5320, 2]])
+
+    def test_filtered_overviews_run_one_at_a_time_under_a_statement_timeout(self):
+        self.import_filterable_trees()
+        url = reverse("roadside-tree-coverage")
+        with CaptureQueriesContext(connection) as queries:
+            self.assertEqual(self.client.get(url).json()["cells"], [[1010, 5320, 2]])
+        self.assertFalse(any("statement_timeout" in q["sql"] for q in queries))
+        for filters, count in (({"tree": "cordata"}, 1), ({"height_min": "4.5"}, 2)):
+            with (
+                self.subTest(filters=filters),
+                CaptureQueriesContext(connection) as queries,
+            ):
+                response = self.client.get(url, filters)
+                self.assertEqual(response.json()["cells"], [[1010, 5320, count]])
+                sql = [q["sql"] for q in queries]
+                (timeout,) = [i for i, q in enumerate(sql) if "set_config(" in q]
+                (grid,) = [i for i, q in enumerate(sql) if "ST_X(" in q]
+                self.assertLess(timeout, grid)
+                self.assertIsNone(get_geojson_cache().get(coverage.FILTERED_GRID_LOCK))
+
+        get_geojson_cache().add(coverage.FILTERED_GRID_LOCK, "other request")
+        for filters in ({"tree": "robur"}, {"height_max": "4"}):
+            with (
+                self.subTest(filters=filters),
+                self.assertNoLogs("django.request", level="ERROR"),
+                self.assertLogs("sources.roadside_trees.views", "WARNING") as logs,
+                CaptureQueriesContext(connection) as queries,
+            ):
+                response = self.client.get(url, filters)
+                self.assertIn("Another search is running", logs.output[0])
+                self.assertEqual(response.status_code, 503)
+                self.assertIn("Retry-After", response)
+                self.assertFalse(any("ST_X(" in q["sql"] for q in queries))
+        self.assertEqual(
+            get_geojson_cache().get(coverage.FILTERED_GRID_LOCK), "other request"
+        )
+        # Cached searches, local viewports and the overview need no full scan.
+        cached = self.client.get(url, {"tree": "cordata"})
+        self.assertEqual(cached.json()["cells"], [[1010, 5320, 1]])
+        local = {"tree": "robur", "bbox": "10.09,53.19,10.11,53.21"}
+        self.assertEqual(len(self.client.get(url, local).json()["points"]), 1)
+        self.assertEqual(self.client.get(url).status_code, 200)
+
+    def test_filtered_overview_timeout_returns_503_and_releases_the_lock(self):
+        self.import_filterable_trees()
+        url = reverse("roadside-tree-coverage")
+
+        def slow_grid(*args, **kwargs):
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_sleep(1)")
+
+        with (
+            self.assertLogs("sources.roadside_trees.views", "WARNING") as logs,
+            patch.object(coverage, "FILTERED_GRID_TIMEOUT_MS", 50),
+            patch.object(coverage, "point_grid", side_effect=slow_grid),
+        ):
+            response = self.client.get(url, {"tree": "cordata"})
+        self.assertIn("too many records", logs.output[0])
+        self.assertEqual(response.status_code, 503)
+        self.assertIsNone(get_geojson_cache().get(coverage.FILTERED_GRID_LOCK))
+        with (
+            self.assertLogs("django.request", level="ERROR") as logs,
+            patch.object(coverage, "point_grid", side_effect=OperationalError),
+            self.assertRaises(OperationalError),
+        ):
+            self.client.get(url, {"tree": "cordata"})
+        self.assertIn("Internal Server Error", logs.output[0])
+        self.assertIsNone(get_geojson_cache().get(coverage.FILTERED_GRID_LOCK))
+        # The timeout ends with the search; later queries use the default.
+        with connection.cursor() as cursor:
+            cursor.execute("SHOW statement_timeout")
+            self.assertEqual(cursor.fetchone()[0], "0")
+        self.assertEqual(
+            self.client.get(url, {"tree": "cordata"}).json()["cells"],
+            [[1010, 5320, 1]],
+        )
 
     def test_shareable_map_filters_reflect_only_public_dataset_fields(self):
         first, second = self.import_filterable_trees()

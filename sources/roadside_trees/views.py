@@ -1,3 +1,5 @@
+import logging
+
 from django.http import HttpResponseRedirect, JsonResponse
 from django.urls import reverse, reverse_lazy
 from django.utils.decorators import method_decorator
@@ -8,6 +10,7 @@ from django.views.generic import TemplateView
 
 from maps.views import CatchmentAutocompleteView, GeoDataSetPublishedFilteredMapView
 from sources.roadside_trees.coverage import (
+    CoverageBusy,
     dataset_coverage,
     dataset_record,
     dataset_revision,
@@ -17,6 +20,8 @@ from sources.roadside_trees.coverage_filters import RoadsideTreeMapFilters
 from sources.roadside_trees.filters import HamburgRoadsideTreesFilterSet
 from utils.file_export.views import GenericUserCreatedObjectExportView
 from utils.views import BreadcrumbContextMixin
+
+logger = logging.getLogger(__name__)
 
 
 def _dataset_query(query):
@@ -87,7 +92,16 @@ def roadside_tree_coverage(request):
         # needs checking before it can be drawn again.
         data = {}
     else:
-        data = dataset_coverage(datasets, request.GET.get("bbox"), filters)
+        try:
+            data = dataset_coverage(datasets, request.GET.get("bbox"), filters)
+        except CoverageBusy as exc:
+            logger.warning("Roadside tree coverage search refused: %s", exc)
+            response = JsonResponse(
+                {"error": str(exc)}, status=503, headers={"Retry-After": "10"}
+            )
+            # Anyone can trigger this. Keep it out of the admin error emails.
+            response._has_been_logged = True
+            return response
     response = JsonResponse(data)
     credits = reverse("roadside-tree-map") + "#datasets"
     response["Link"] = f'<{request.build_absolute_uri(credits)}>; rel="describedby"'

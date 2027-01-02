@@ -4,12 +4,14 @@ import hashlib
 import json
 import math
 import re
+import uuid
 from collections import Counter
 
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import BadRequest
-from django.db import connection
+from django.db import connection, transaction
 from django.db.models import F, Q
+from django.db.utils import OperationalError
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -33,6 +35,14 @@ from sources.roadside_trees.models import HamburgRoadsideTrees
 from sources.roadside_trees.serializers import HamburgRoadsideTreeSimpleModelSerializer
 from sources.roadside_trees.viewsets import HamburgRoadsideTreeViewSet
 
+# Search terms are unindexed and each new one misses the grid cache. Let
+# only one such full scan run at a time, and stop it before it ties up the
+# database for every other visitor.
+FILTERED_GRID_LOCK = "roadside-tree-grid:filtered-lock"
+FILTERED_GRID_LOCK_SECONDS = 60
+FILTERED_GRID_TIMEOUT_MS = 5000
+QUERY_CANCELED = "57014"
+
 HAMBURG = HamburgRoadsideTrees.__name__
 HAMBURG_TABLE = connection.ops.quote_name(HamburgRoadsideTrees._meta.db_table)
 HAMBURG_LABELS = {
@@ -42,6 +52,10 @@ HAMBURG_LABELS = {
     "kronendurchmesser": "Crown diameter (m)",
     "address": "Address",
 }
+
+
+class CoverageBusy(Exception):
+    """A filtered overview is already running or took too long."""
 
 
 def published_datasets():
@@ -237,9 +251,12 @@ def dataset_coverage(datasets, bbox, filters):
     if missing:
         fresh = {keys[d.pk]: [] for d in missing.values()}
         relation, params = _union(missing, filters)
-        grid = point_grid(
-            relation, OVERVIEW_SCALE, by_dataset=True, relation_params=params
-        )
+        if filters:
+            grid = _filtered_grid(cache, relation, params)
+        else:
+            grid = point_grid(
+                relation, OVERVIEW_SCALE, by_dataset=True, relation_params=params
+            )
         for x, y, count, dataset_id in grid["cells"]:
             fresh[keys[dataset_id]].append((x, y, count))
         if filters:
@@ -257,3 +274,28 @@ def dataset_coverage(datasets, bbox, filters):
         "scale": OVERVIEW_SCALE,
         "cells": [(x, y, count) for (x, y), count in counts.items()],
     }
+
+
+def _filtered_grid(cache, relation, params):
+    token = uuid.uuid4().hex
+    # A cache outage also refuses the search rather than running it unbounded.
+    if not cache.add(FILTERED_GRID_LOCK, token, timeout=FILTERED_GRID_LOCK_SECONDS):
+        raise CoverageBusy("Another search is running. Try again shortly.")
+    try:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT set_config('statement_timeout', %s, true)",
+                [f"{FILTERED_GRID_TIMEOUT_MS:d}ms"],
+            )
+            grid = point_grid(
+                relation, OVERVIEW_SCALE, by_dataset=True, relation_params=params
+            )
+            cursor.execute("SET LOCAL statement_timeout TO DEFAULT")
+            return grid
+    except OperationalError as exc:
+        if getattr(exc.__cause__, "pgcode", None) != QUERY_CANCELED:
+            raise
+        raise CoverageBusy("This search covers too many records.") from exc
+    finally:
+        if cache.get(FILTERED_GRID_LOCK) == token:
+            cache.delete(FILTERED_GRID_LOCK)
