@@ -1,5 +1,4 @@
 from types import SimpleNamespace
-from unittest.mock import patch
 from urllib.parse import quote, unquote, urlencode
 
 from django.contrib.auth import get_user_model
@@ -13,7 +12,6 @@ from factory.django import mute_signals
 from sources.waste_collection.models import Collection
 from utils.object_management.models import UserCreatedObject
 from utils.object_management.templatetags.moderation_tags import (
-    collection_description_to_html,
     detail_or_review_url,
     has_pending_review_items_for_user,
     markdown_to_html,
@@ -274,34 +272,6 @@ class MarkdownToHtmlFilterTests(TestCase):
         self.assertIn("<ul>", rendered)
         self.assertIn("<ol>", rendered)
         self.assertIn("<li>one</li>", rendered)
-
-    def test_collection_description_filter_normalizes_legacy_double_semicolons(self):
-        rendered = collection_description_to_html("First comment ;; Second comment")
-
-        self.assertIn("<p>First comment</p>", rendered)
-        self.assertIn("<p>Second comment</p>", rendered)
-        self.assertNotIn(";;", rendered)
-
-    def test_collection_description_filter_normalizes_spaced_legacy_semicolons(self):
-        rendered = collection_description_to_html("First comment ; ; Second comment")
-
-        self.assertIn("<p>First comment</p>", rendered)
-        self.assertIn("<p>Second comment</p>", rendered)
-        self.assertNotIn("; ;", rendered)
-
-    @patch(
-        "utils.object_management.templatetags.moderation_tags.import_module",
-        side_effect=ModuleNotFoundError(
-            "sources.waste_collection.description_formatting"
-        ),
-    )
-    def test_collection_description_filter_works_without_plugin_formatter(
-        self, _mock_import_module
-    ):
-        rendered = collection_description_to_html("First comment ;; Second comment")
-
-        self.assertIn("<p>First comment</p>", rendered)
-        self.assertIn("<p>Second comment</p>", rendered)
 
     def test_headings_are_not_rendered_as_h_tags(self):
         rendered = markdown_to_html("## Heading\nNormal")

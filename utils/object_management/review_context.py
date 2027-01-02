@@ -51,7 +51,8 @@ def build_review_context(
         },
         "fields": _serialize_model_fields(obj),
         "related_display": _serialize_related_display(obj),
-        "sources": _serialize_m2m_sources(obj),
+        # Keep the response shape stable for objects without citation metadata.
+        "sources": [],
         "review_feedback": _serialize_review_feedback(
             obj,
             history_limit=history_limit,
@@ -166,29 +167,6 @@ def validate_draft_payload(payload: dict[str, Any]) -> dict[str, Any]:
         "comment_markdown": str(payload["comment_markdown"]).strip(),
         "evidence": evidence,
     }
-
-
-def _serialize_m2m_sources(obj: Any) -> list[dict[str, Any]]:
-    """Serialize the ``sources`` M2M relation into JSON-safe dicts."""
-    if not hasattr(obj, "sources"):
-        return []
-    sources = obj.sources.select_related().order_by("pk")
-    return [
-        {
-            "id": src.pk,
-            "type": getattr(src, "type", None),
-            "title": getattr(src, "title", ""),
-            "abbreviation": getattr(src, "abbreviation", ""),
-            "url": getattr(src, "url", None),
-            "url_valid": getattr(src, "url_valid", None),
-            "url_checked": _serialize_value(getattr(src, "url_checked", None)),
-            "url_valid_is_advisory": True,
-            "doi": getattr(src, "doi", None),
-            "abstract": getattr(src, "abstract", None),
-            "year": getattr(src, "year", None),
-        }
-        for src in sources
-    ]
 
 
 def _serialize_related_display(obj: Any) -> dict[str, str | None]:

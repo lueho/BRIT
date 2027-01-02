@@ -15,24 +15,12 @@
     </div>
     <h1 class="sdv2-hero-title">{{ object.name }}</h1>
     <ul class="sdv2-hero-meta" aria-label="Scenario metadata">
-      {% if visible_region %}
+      {% for label, record in visible_scenario_links %}
         <li>
-          <span class="sdv2-meta-label">Region</span>
-          <a href="{% url 'region-detail' visible_region.pk %}">{{ visible_region.name }}</a>
+          <span class="sdv2-meta-label">{{ label }}</span>
+          <a href="{{ record.get_absolute_url }}">{{ record.name }}</a>
         </li>
-      {% endif %}
-      {% if visible_catchment %}
-        <li>
-          <span class="sdv2-meta-label">Catchment</span>
-          <a href="{% url 'catchment-detail' visible_catchment.pk %}">{{ visible_catchment.name }}</a>
-        </li>
-      {% endif %}
-      {% if visible_showcase %}
-        <li>
-          <span class="sdv2-meta-label">CLOSECYCLE showcase</span>
-          <a href="{% url 'showcase-detail' visible_showcase.pk %}">{{ visible_showcase.name }}</a>
-        </li>
-      {% endif %}
+      {% endfor %}
     </ul>
   </div>
   <div class="sri-hero-actions">

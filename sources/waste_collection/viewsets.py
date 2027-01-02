@@ -25,12 +25,15 @@ from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
 from maps.db_functions import SimplifyPreserveTopology
 from maps.mixins import CachedGeoJSONMixin
 from maps.models import GeoPolygon
-from maps.utils import build_collection_cache_key, row_xmin_subquery
+from maps.utils import row_xmin_subquery
 from sources.waste_collection.filters import (
     CollectionExtendedFilterSet,
     CollectionFilterSet,
 )
-from sources.waste_collection.geojson import exclude_published_predecessors
+from sources.waste_collection.geojson import (
+    build_collection_cache_key,
+    exclude_published_predecessors,
+)
 from sources.waste_collection.models import (
     Collection,
     CollectionCountOptions,

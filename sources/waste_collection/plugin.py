@@ -1,13 +1,13 @@
 from sources.contracts import (
     SourceDomainDatasetRuntimeCompatibility,
     SourceDomainExplorerCard,
-    SourceDomainLegacyRedirects,
     SourceDomainPlugin,
     SourceDomainPublicMount,
 )
 
 plugin = SourceDomainPlugin(
     slug="waste_collection",
+    geojson_cache_option=("collections", "Waste Collections"),
     verbose_name="Waste Collection",
     app_config="sources.waste_collection.apps.WasteCollectionConfig",
     urlconf="sources.waste_collection.urls",
@@ -16,7 +16,6 @@ plugin = SourceDomainPlugin(
         "exports",
         "forms",
         "html_views",
-        "legacy_redirects",
         "signals",
         "tasks",
         "templates",
@@ -25,10 +24,6 @@ plugin = SourceDomainPlugin(
     public_mount=SourceDomainPublicMount(
         mount_path="waste_collection/",
         urlconf="sources.waste_collection.urls",
-    ),
-    legacy_redirects=SourceDomainLegacyRedirects(
-        mount_path="waste_collection/api/waste-atlas/",
-        urlconf="sources.waste_collection.waste_atlas.legacy_urls",
     ),
     dataset_runtime_compatibilities=(
         SourceDomainDatasetRuntimeCompatibility(
@@ -48,7 +43,6 @@ plugin = SourceDomainPlugin(
         "/waste_collection/flyers/",
         "/waste_collection/collections/",
         "/waste_collection/collections/map/",
-        "/waste_collection/waste-atlas/map/",
     ),
     geojson_cache_warmer="sources.waste_collection.tasks.warm_collection_geojson_cache",
     explorer_card=SourceDomainExplorerCard(

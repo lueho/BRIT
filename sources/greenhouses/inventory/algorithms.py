@@ -2,12 +2,35 @@ from django.db.models import Q
 
 from distributions.models import TemporalDistribution
 from inventories import evaluator
-from inventories.algorithms import InventoryAlgorithmsBase, resolve_feedstock_series
+from inventories.algorithms import (
+    InventoryAlgorithmsBase,
+    point_yield_result,
+    resolve_feedstock_series,
+)
 from inventories.models import Scenario
 from sources.greenhouses.models import Greenhouse, NantesGreenhouses
 
 
 class InventoryAlgorithms(InventoryAlgorithmsBase):
+    @staticmethod
+    def nantes_greenhouse_yield(**kwargs):
+        """Report point yields in kg with a seasonal distribution per component."""
+        result = point_yield_result(
+            kwargs["catchment_id"],
+            kwargs["source_model"],
+            kwargs["point_yield"],
+            unit="kg",
+        )
+        result["aggregated_distributions"] = [
+            {
+                "name": component,
+                "type": "seasonal",
+                "distribution": kwargs.get("seasonal_distribution"),
+            }
+            for component in kwargs["materialcomponent-list"]
+        ]
+        return result
+
     @classmethod
     def nantes_greenhouse_production(cls, **kwargs):
         scenario = Scenario.objects.get(id=kwargs.get("scenario_id"))

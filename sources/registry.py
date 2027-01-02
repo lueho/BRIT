@@ -1,3 +1,4 @@
+import re
 from importlib import import_module
 
 from django.apps import apps
@@ -99,6 +100,35 @@ def _validate_source_domain_plugin(
         raise TypeError(
             f"{discovered_app_name}.plugin.plugin geojson_cache_warmer must be a "
             f"dotted task path string"
+        )
+
+    option = plugin.geojson_cache_option
+    if option is not None:
+        if not (
+            isinstance(option, tuple)
+            and len(option) == 2
+            and all(isinstance(item, str) and item.strip() for item in option)
+        ):
+            raise TypeError(
+                f"{discovered_app_name}.plugin.plugin geojson_cache_option must be "
+                "a pair of non-empty strings"
+            )
+        if not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", option[0]):
+            raise ValueError(
+                f"{discovered_app_name}.plugin.plugin invalid cache flag {option[0]!r}"
+            )
+        if not plugin.geojson_cache_warmer:
+            raise ValueError(
+                f"{discovered_app_name}.plugin.plugin geojson_cache_option requires "
+                "a geojson_cache_warmer"
+            )
+
+    if not isinstance(plugin.legacy_dataset_names, tuple) or not all(
+        isinstance(name, str) and name.strip() for name in plugin.legacy_dataset_names
+    ):
+        raise TypeError(
+            f"{discovered_app_name}.plugin.plugin legacy_dataset_names must be a "
+            "tuple of non-empty strings"
         )
 
     if not isinstance(plugin.dataset_runtime_compatibilities, tuple) or not all(
@@ -251,6 +281,8 @@ def initialize_source_domain_registry() -> None:
             slug=plugin.slug,
             map_mount=plugin.map_mount,
             geojson_cache_warmer=plugin.get_geojson_cache_warmer(),
+            geojson_cache_option=plugin.geojson_cache_option,
+            legacy_dataset_names=plugin.legacy_dataset_names,
             dataset_runtime_compatibilities=plugin.dataset_runtime_compatibilities,
         )
         register_sitemap_items(plugin.sitemap_items)

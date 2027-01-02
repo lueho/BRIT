@@ -1,10 +1,11 @@
 import logging
-import re
 import time
 
 from django.conf import settings
 from django.core.cache import cache
 from django.http import Http404, HttpResponse, HttpResponsePermanentRedirect
+
+from utils.apps import app_contributions
 
 from .client_ip import get_client_ip
 
@@ -62,34 +63,21 @@ class AnonymousRateLimitMiddleware:
     """
 
     EXEMPT_PATHS = frozenset({"/health/"})
-    # A map page load fans out into several data requests (boundary and
-    # feature GeoJSON, dataset version checks). Those actions carry their own
-    # DRF throttles (subnet-aware GeoJSON throttles or the atlas scope), so the
-    # site-wide cap must not double-count them. Other actions of the same
-    # viewsets (list, detail, summaries) have no DRF throttle and stay capped.
-    EXEMPT_PATH_PREFIXES = (
-        "/waste_collection/waste-atlas/api/",
-        "/maps/api/nuts_region/geojson/",
-        "/maps/api/region/geojson/",
-        "/maps/api/region/version/",
-        "/maps/api/catchment/geojson/",
-        "/maps/api/catchment/version/",
-        "/closecycle/api/showcase/geojson/",
-        "/closecycle/api/showcase/version/",
-    )
-    EXEMPT_PATH_PATTERN = re.compile(r"/maps/geodatasets/\d+/features\.geojson")
     WINDOW_SECONDS = 60
 
     def __init__(self, get_response):
         self.get_response = get_response
+        # Only exempt endpoints that enforce their own application-level limits.
+        self.exempt_prefixes = app_contributions("throttled_api_prefixes")
+        self.exempt_patterns = app_contributions("throttled_api_patterns")
 
     def __call__(self, request):
         limit = getattr(settings, "ANONYMOUS_RATE_LIMIT_PER_MINUTE", 0)
         if (
             not limit
             or request.path in self.EXEMPT_PATHS
-            or request.path.startswith(self.EXEMPT_PATH_PREFIXES)
-            or self.EXEMPT_PATH_PATTERN.fullmatch(request.path)
+            or request.path.startswith(self.exempt_prefixes)
+            or any(pattern.fullmatch(request.path) for pattern in self.exempt_patterns)
             or self._is_authenticated(request)
         ):
             return self.get_response(request)

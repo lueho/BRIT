@@ -241,7 +241,7 @@
 {% block javascript %}
     {{ block.super }}
     <script src="{% static 'js/filter_utils.min.js' %}"></script>
-    <script src="{% static 'js/maps.min.js' %}"></script>
+    {% include "maps/includes/map_scripts.html" %}
     {% if map_config.coverageUrl %}
         <script src="{% static 'js/point_coverage.min.js' %}"></script>
     {% endif %}

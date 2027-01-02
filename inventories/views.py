@@ -239,19 +239,23 @@ class ScenarioCreateView(UserCreatedObjectCreateView):
 
 
 def scenario_presentation_context(scenario, user):
-    """Region, catchment and showcase of ``scenario`` that ``user`` may read."""
-
-    def visible(model, pk):
-        if pk is None:
-            return None
-        return filter_queryset_for_user(model.objects.filter(pk=pk), user).first()
-
-    showcase_model = Scenario._meta.get_field("showcase").related_model
-    return {
-        "visible_region": visible(Region, scenario.region_id),
-        "visible_catchment": visible(Catchment, scenario.catchment_id),
-        "visible_showcase": visible(showcase_model, scenario.showcase_id),
+    """Only link to locations and project records the viewer can read."""
+    labels = {
+        "region": "Region",
+        "catchment": "Catchment",
+        **{name: link.label for name, link in Scenario.project_links.items()},
     }
+    visible_links = []
+    for name, label in labels.items():
+        field = Scenario._meta.get_field(name)
+        pk = getattr(scenario, field.attname)
+        if pk is None:
+            continue
+        queryset = field.related_model.objects.filter(pk=pk)
+        record = filter_queryset_for_user(queryset, user).first()
+        if record is not None:
+            visible_links.append((label, record))
+    return {"visible_scenario_links": visible_links}
 
 
 def inventories_for_template(config):
@@ -379,6 +383,7 @@ class ScenarioModalDeleteView(
     ScenarioEvaluationConflictMixin, UserCreatedObjectModalDeleteView
 ):
     model = Scenario
+    include_scope_in_redirect = True
 
 
 # ----------- Scenario Utils -------------------------------------------------------------------------------------------

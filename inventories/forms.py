@@ -1,6 +1,7 @@
 from django import forms
 from django.forms import HiddenInput
 from django.utils.html import escape
+from django.utils.text import capfirst
 from django_tomselect.forms import TomSelectConfig, TomSelectModelChoiceField
 from django_tomselect.widgets import TomSelectModelWidget
 
@@ -31,6 +32,17 @@ class SeasonalDistributionModelForm(SimpleModelForm):
         fields = ()
 
 
+def _scenario_formfield(field, **kwargs):
+    link = Scenario.project_links.get(field.name)
+    if link is None:
+        return field.formfield(**kwargs)
+    return TomSelectModelChoiceField(
+        config=TomSelectConfig(url=link.autocomplete_url, label_field="name"),
+        label=capfirst(field.verbose_name),
+        required=False,
+    )
+
+
 class ScenarioModelForm(SimpleModelForm):
     region = TomSelectModelChoiceField(
         config=TomSelectConfig(
@@ -48,18 +60,11 @@ class ScenarioModelForm(SimpleModelForm):
         label="Catchment",
         required=False,
     )
-    showcase = TomSelectModelChoiceField(
-        config=TomSelectConfig(
-            url="showcase-autocomplete",
-            label_field="name",
-        ),
-        label="Showcase",
-        required=False,
-    )
 
     class Meta:
         model = Scenario
-        fields = ["name", "description", "region", "catchment", "showcase"]
+        fields = ["name", "description", "region", "catchment", *Scenario.project_links]
+        formfield_callback = _scenario_formfield
 
 
 class ScenarioModalModelForm(ModalModelFormMixin, ScenarioModelForm):

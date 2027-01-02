@@ -15,13 +15,11 @@ from rest_framework.views import APIView
 
 from .models import UserCreatedObject
 from .registry import (
-    CURATED_MODELS,
-    GENERATED_PROJECTIONS,
-    INDEPENDENT_EVIDENCE,
     KIND_OWNED,
     KIND_PUBLIC_CATALOGUE,
     KIND_REVIEWABLE,
     MODEL_POLICIES,
+    collect_model_policies,
     model_policy,
     root_model,
 )
@@ -75,7 +73,7 @@ def registry_classification_check(app_configs, **kwargs):
             errors.append(
                 Error(
                     f"UserCreatedObject model {label} has no registry classification.",
-                    hint="Add an explicit ModelPolicy in utils/object_management/registry.py.",
+                    hint="Declare the model in its AppConfig.object_policies.",
                     id="object_management.E001",
                 )
             )
@@ -92,10 +90,21 @@ def registry_classification_check(app_configs, **kwargs):
                     Error(
                         f"UserCreatedObject proxy {model._meta.label_lower} has no "
                         "registry classification.",
-                        hint="Add an explicit ModelPolicy in utils/object_management/registry.py.",
+                        hint="Declare the model in its AppConfig.object_policies.",
                         id="object_management.E010",
                     )
                 )
+    declared = collect_model_policies(apps.get_app_configs())
+    curated = {
+        label
+        for label, policy in declared.items()
+        if policy.kind == KIND_REVIEWABLE and not policy.contributor
+    }
+    evidence = {
+        label
+        for label, policy in declared.items()
+        if policy.kind == KIND_REVIEWABLE and policy.parent_path
+    }
     for label, policy in MODEL_POLICIES.items():
         try:
             model = apps.get_model(label)
@@ -121,9 +130,9 @@ def registry_classification_check(app_configs, **kwargs):
             continue
         if policy.kind == KIND_OWNED:
             _check_parent_path(errors, label, model, policy)
-        elif policy.kind == KIND_REVIEWABLE and label in INDEPENDENT_EVIDENCE:
+        elif policy.kind == KIND_REVIEWABLE and label in evidence:
             _check_parent_path(errors, label, model, policy)
-        if policy.kind == KIND_REVIEWABLE and label in CURATED_MODELS:
+        if policy.kind == KIND_REVIEWABLE and label in curated:
             if policy.contributor:
                 errors.append(
                     Error(
@@ -131,21 +140,24 @@ def registry_classification_check(app_configs, **kwargs):
                         id="object_management.E007",
                     )
                 )
-    for label in CURATED_MODELS - frozenset(MODEL_POLICIES):
+    for label in curated - MODEL_POLICIES.keys():
         errors.append(
             Error(
                 f"Curated model {label} is missing from the registry.",
                 id="object_management.E008",
             )
         )
-    for label in frozenset(INDEPENDENT_EVIDENCE) - frozenset(MODEL_POLICIES):
+    for label in evidence - MODEL_POLICIES.keys():
         errors.append(
             Error(
                 f"Independent evidence model {label} is missing from the registry.",
                 id="object_management.E009",
             )
         )
-    for label, (marker_field, source_path) in GENERATED_PROJECTIONS.items():
+    for label, declaration in declared.items():
+        if declaration.generated is None:
+            continue
+        marker_field, source_path = declaration.generated
         policy = MODEL_POLICIES.get(label)
         try:
             model = apps.get_model(label)

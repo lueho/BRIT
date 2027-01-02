@@ -3,8 +3,27 @@ from django.db.models.signals import post_save
 from django.test import TestCase
 from factory.django import mute_signals
 
+from utils.object_management.review_context import build_review_context
+from utils.object_management.review_hooks import get_review_context_enrichments
+
 from ..models import Author, Source, SourceAuthor
 from ..utils import generate_citation_key
+
+
+class SourceReviewTests(TestCase):
+    def test_review_hook_includes_reverse_source_relations(self):
+        author = Author.objects.create(last_names="Smith")
+        source = Source.objects.create(title="Report", year=2024)
+        SourceAuthor.objects.create(source=source, author=author, position=1)
+
+        sources = get_review_context_enrichments(author)["sources"]
+        self.assertEqual([entry["id"] for entry in sources], [source.pk])
+        self.assertEqual(build_review_context(author)["sources"], sources)
+
+    def test_unrelated_sources_attribute_is_not_a_bibliographic_relation(self):
+        source = Source.objects.create(title="Report")
+        source.sources = "unrelated"
+        self.assertEqual(build_review_context(source)["sources"], [])
 
 
 class OrganizationAuthorTestCase(TestCase):

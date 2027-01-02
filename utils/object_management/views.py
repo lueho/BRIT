@@ -101,10 +101,9 @@ from utils.views import get_safe_next_url
 
 from ..forms import (
     DynamicTableInlineFormSetHelper,
-    SourcesFieldMixin,
-    UserCreatedObjectFormMixin,
     workspace_section_formsets,
 )
+from ..modal import PopRequestMixin
 from ..views import (
     FilterDefaultsMixin,
     ModelSelectOptionsView,
@@ -116,30 +115,6 @@ from .redirects import ReviewActionRedirectResolver
 from .review_queue import ReviewItemCollector
 
 logger = logging.getLogger(__name__)
-
-
-DEFAULT_BREADCRUMB_MODULES = {
-    "bibliography": {"label": "Bibliography", "url_name": "bibliography-explorer"},
-    "inventories": {"label": "Inventories", "url_name": "inventories-explorer"},
-    "maps": {"label": "Maps", "url_name": "maps-explorer"},
-    "materials": {"label": "Materials", "url_name": "materials-explorer"},
-    "processes": {"label": "Processes", "url_name": "processes:explorer"},
-    "properties": {"label": "Properties", "url_name": "properties-explorer"},
-    "sources": {"label": "Sources", "url_name": "sources-explorer"},
-    "utils": {"label": "Utilities", "url_name": "utils-explorer"},
-    "greenhouses": {
-        "label": "Greenhouses",
-        "url_name": None,
-        "parent_label": "Sources",
-        "parent_url_name": "sources-explorer",
-    },
-    "roadside_trees": {
-        "label": "Roadside Trees",
-        "url_name": None,
-        "parent_label": "Sources",
-        "parent_url_name": "sources-explorer",
-    },
-}
 
 
 def _get_breadcrumb_model(view):
@@ -155,25 +130,14 @@ def _get_breadcrumb_model(view):
 def _get_default_breadcrumb_module_config(model):
     if model is None:
         return None
-    config = DEFAULT_BREADCRUMB_MODULES.get(model._meta.app_label)
-    if config is not None:
-        return config
-    registered_config = get_breadcrumb_module(model._meta.app_label)
-    if registered_config is None:
-        return None
-    return {
-        "label": registered_config.label,
-        "url_name": registered_config.url_name,
-        "parent_label": registered_config.parent_label,
-        "parent_url_name": registered_config.parent_url_name,
-    }
+    return get_breadcrumb_module(model._meta.app_label)
 
 
 def _get_default_breadcrumb_module(model):
     config = _get_default_breadcrumb_module_config(model)
     if config is None:
         return None, None
-    return config.get("label"), config.get("url_name")
+    return config.label, config.url_name
 
 
 def _reverse_or_none(route_name):
@@ -194,7 +158,7 @@ def _get_default_breadcrumb_parent_module(model):
     config = _get_default_breadcrumb_module_config(model)
     if config is None:
         return None, None
-    return config.get("parent_label"), config.get("parent_url_name")
+    return config.parent_label, config.parent_url_name
 
 
 def _get_default_breadcrumb_parent_module_url(model):
@@ -1926,17 +1890,13 @@ class ReviewObjectListView(ReviewObjectListMixin, ListView):
 class RequestAwareFormMixin:
     """Pass ``request`` to forms that are built to receive it.
 
-    Forms mixing in ``UserCreatedObjectFormMixin`` or ``SourcesFieldMixin``
-    accept a ``request`` keyword argument; other forms must not get it.
-    Modal form views receive ``request`` unconditionally through
-    ``PassRequestMixin`` instead.
+    A form opts in by inheriting ``PopRequestMixin``. Modal form views
+    receive ``request`` unconditionally through ``PassRequestMixin``.
     """
-
-    request_form_mixins = (UserCreatedObjectFormMixin, SourcesFieldMixin)
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
-        if issubclass(self.get_form_class(), self.request_form_mixins):
+        if issubclass(self.get_form_class(), PopRequestMixin):
             kwargs["request"] = self.request
         return kwargs
 
@@ -2942,6 +2902,7 @@ class UserCreatedObjectModalDeleteView(
     UserCreatedObjectWriteAccessMixin, NextOrSuccessUrlMixin, BSModalDeleteView
 ):
     object_policy_action = "delete"
+    include_scope_in_redirect = False
     template_name = "modal_delete.html"
     success_message = "Successfully deleted."
 
@@ -3001,47 +2962,26 @@ class UserCreatedObjectModalDeleteView(
         if self.success_url:
             return self.success_url
 
-        if self.object:
-            # Determine if this model should use scope parameters in redirect URLs
-            # by checking if it's one of the models that have scope-filtered list views
-            model_name = self.model.__name__
-            # All UserCreatedObject models now have scope filters in their filtersets
-            models_with_scope_filtering = [
-                "Scenario",
-                "Collection",
-                "WasteFlyer",
-                "Collector",
-                "CollectionCatchment",
-                "Catchment",
-            ]
+        if not self.object:
+            return self.model.public_list_url()
 
-            if model_name in models_with_scope_filtering:
-                # Add scope parameter for models that support scope filtering
-                if self.object.publication_status == "published":
-                    url = self.model.public_list_url()
-                    return f"{url}?scope=published"
-                elif self.object.publication_status == "private":
-                    url = self.model.private_list_url()
-                    return f"{url}?scope=private"
-                elif self.object.publication_status == "review":
-                    url = self.model.review_list_url()
-                    return f"{url}?scope=review"
-                elif self.object.publication_status == "declined":
-                    url = self.model.private_list_url()
-                    return f"{url}?scope=private"
-            else:
-                # For models without scope filtering, use standard URLs without scope params
-                if self.object.publication_status == "published":
-                    return self.model.public_list_url()
-                elif self.object.publication_status == "private":
-                    return self.model.private_list_url()
-                elif self.object.publication_status == "review":
-                    return self.model.review_list_url()
-                elif self.object.publication_status == "declined":
-                    return self.model.private_list_url()
+        scope = self.object.publication_status
+        if scope == "declined":
+            scope = "private"
+        if scope == "private":
+            url = self.model.private_list_url()
+        elif scope == "review":
+            url = self.model.review_list_url()
+        else:
+            url = self.model.public_list_url()
 
-        # Fallback to public list without scope
-        return self.model.public_list_url()
+        if self.include_scope_in_redirect and scope in {
+            "published",
+            "private",
+            "review",
+        }:
+            return f"{url}?scope={scope}"
+        return url
 
 
 class WorkspaceSectionUpdateMixin:

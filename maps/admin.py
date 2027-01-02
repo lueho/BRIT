@@ -271,7 +271,10 @@ class GeoDatasetModelAdmin(PolicyAdminMixin, admin.ModelAdmin):
         if (
             obj is not None
             and "model_name" not in readonly_fields
-            and GeoDatasetSnapshot.objects.filter(dataset_id=obj.pk).exists()
+            and (
+                obj.has_unregistered_model_name
+                or GeoDatasetSnapshot.objects.filter(dataset_id=obj.pk).exists()
+            )
         ):
             readonly_fields.append("model_name")
         return readonly_fields

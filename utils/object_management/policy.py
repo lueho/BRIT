@@ -457,9 +457,6 @@ def _decide_review_participation(actor, ctx):
     return _denied("no_object_access")
 
 
-_CHECK_URL_MODELS = frozenset({"bibliography.source", "waste_collection.wasteflyer"})
-
-
 def _decide_check_url(actor, ctx):
     """Operational URL health checks for registered link-bearing models only.
 
@@ -467,8 +464,8 @@ def _decide_check_url(actor, ctx):
     access on the target. The action only touches ``url_valid``/``url_checked``
     metadata — never content, owner, or lifecycle state.
     """
-    label = ctx.model._meta.label_lower
-    if label not in _CHECK_URL_MODELS:
+    policy = model_policy(ctx.model)
+    if policy is None or not policy.check_url:
         return _denied("unsupported_action")
     if not actor.active:
         return _denied("authentication_required")

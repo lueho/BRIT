@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("inventories", "0010_scenario_showcase"),
+        ("inventories", "0009_feedstock_material"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

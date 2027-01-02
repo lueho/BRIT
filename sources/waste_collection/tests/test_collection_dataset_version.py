@@ -6,7 +6,7 @@ from django.contrib.auth.models import AnonymousUser, Permission, User
 from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
 
-from maps.utils import compute_collection_dataset_version
+from sources.waste_collection.geojson import compute_collection_dataset_version
 from sources.waste_collection.models import (
     Collection,
     CollectionCatchment,
@@ -17,6 +17,20 @@ from utils.object_management.models import ReviewAction
 
 
 class CollectionDatasetVersionAuthorizationTests(TestCase):
+    def test_signature_keeps_scope_and_aggregate_format(self):
+        from unittest.mock import patch
+
+        with patch("sources.waste_collection.geojson.scope_queryset") as scope:
+            scope.return_value.aggregate.return_value = {
+                "cnt": 3,
+                "max_mod": None,
+                "min_id": 4,
+                "max_id": 9,
+            }
+            version = compute_collection_dataset_version("published", self.anonymous)
+
+        self.assertEqual(version, "c2cc46325669")
+
     @classmethod
     def setUpTestData(cls):
         cls.owner = User.objects.create_user("dv-owner")

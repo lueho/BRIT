@@ -99,6 +99,8 @@ class SourceDomainPluginContractTestCase(SimpleTestCase):
             slug=plugin.slug,
             map_mount=plugin.map_mount,
             geojson_cache_warmer=plugin.get_geojson_cache_warmer(),
+            geojson_cache_option=plugin.geojson_cache_option,
+            legacy_dataset_names=plugin.legacy_dataset_names,
             dataset_runtime_compatibilities=plugin.dataset_runtime_compatibilities,
         )
 
@@ -437,6 +439,21 @@ class SourceDomainPluginValidationTestCase(SimpleTestCase):
             _validate_source_domain_plugin(
                 plugin, discovered_app_name="sources.greenhouses"
             )
+
+    def test_validation_rejects_invalid_cache_and_dataset_declarations(self):
+        plugin = get_source_domain_plugin("waste_collection")
+        for overrides, error in (
+            ({"geojson_cache_option": ("collections",)}, TypeError),
+            ({"geojson_cache_option": ("--trees", "Trees")}, ValueError),
+            ({"geojson_cache_warmer": None}, ValueError),
+            ({"legacy_dataset_names": "Example"}, TypeError),
+            ({"legacy_dataset_names": ("",)}, TypeError),
+        ):
+            with self.subTest(overrides=overrides), self.assertRaises(error):
+                _validate_source_domain_plugin(
+                    replace(plugin, **overrides),
+                    discovered_app_name=plugin.get_app_module(),
+                )
 
     def test_validation_rejects_invalid_geojson_cache_warmer_metadata(self):
         plugin = get_source_domain_plugin("waste_collection")

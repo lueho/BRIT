@@ -27,7 +27,7 @@ PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 
 DATABASES = {
     "default": {
-        "ENGINE": "django.contrib.gis.db.backends.postgis",
+        "ENGINE": POSTGRES_ENGINE,
         "NAME": "test_brit_db",
         "USER": os.environ.get("POSTGRES_USER", "postgres"),
         "PASSWORD": os.environ.get("POSTGRES_PASSWORD", "postgres"),
@@ -115,7 +115,7 @@ MIDDLEWARE = [
     "utils.middleware.DynamicRedirectFallbackMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
-    "maps.middleware.CacheMonitoringMiddleware",
+    *MAP_MIDDLEWARE,
     "django_tomselect.middleware.TomSelectMiddleware",
 ]
 

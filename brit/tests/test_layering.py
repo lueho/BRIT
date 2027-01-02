@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from django.apps import apps
 from django.test import SimpleTestCase
 
 from brit.layering import LayeringContract, find_layering_violations
@@ -62,6 +63,135 @@ class LayeringContractTests(SimpleTestCase):
             ["utils/broken.py:1 syntax error: invalid syntax"],
         )
 
+    def test_scanner_reports_literal_dynamic_dependencies(self):
+        with TemporaryDirectory() as directory:
+            repo_root = Path(directory)
+            (repo_root / "utils").mkdir()
+            (repo_root / "utils" / "hooks.py").write_text(
+                'import_module("sources.example.hooks")\n'
+                'importlib.import_module("sources.example")\n'
+                'apps.get_model("bibliography", "Author")\n'
+                'import_string("sources.example.Model")\n'
+                "import_module(provider.module)\n"
+            )
+            violations = find_layering_violations(
+                repo_root,
+                LayeringContract(layers={"utils": 0, "bibliography": 1, "sources": 4}),
+            )
+
+        self.assertEqual(
+            [violation.split(" (")[0] for violation in violations],
+            [
+                "utils/hooks.py:1 imports sources.example.hooks",
+                "utils/hooks.py:2 imports sources.example",
+                "utils/hooks.py:3 imports bibliography",
+                "utils/hooks.py:4 imports sources.example.Model",
+            ],
+        )
+
+    def test_scanner_reports_cross_domain_imports_and_allows_shared_contracts(self):
+        with TemporaryDirectory() as directory:
+            repo_root = Path(directory)
+            domain = repo_root / "sources" / "one"
+            domain.mkdir(parents=True)
+            (domain / "hooks.py").write_text(
+                "from sources.contracts import Plugin\n"
+                "from .models import Local\n"
+                "from sources.two.models import Other\n"
+                "from ..two import views\n"
+                "from sources import two\n"
+            )
+            violations = find_layering_violations(
+                repo_root,
+                LayeringContract(
+                    layers={"sources": 4},
+                    independent_apps={"sources.one", "sources.two"},
+                ),
+            )
+
+        self.assertEqual(
+            [violation.split(" (")[0] for violation in violations],
+            [
+                "sources/one/hooks.py:3 imports sources.two.models",
+                "sources/one/hooks.py:4 imports sources.two",
+                "sources/one/hooks.py:5 imports sources.two",
+            ],
+        )
+
+    def test_model_lookups_use_the_package_for_the_django_app_label(self):
+        with TemporaryDirectory() as directory:
+            repo_root = Path(directory)
+            (repo_root / "utils").mkdir()
+            (repo_root / "utils" / "hooks.py").write_text(
+                'apps.get_model("one", "Item")\n'
+                'apps.get_model("one.Item")\n'
+                'apps.get_model("properties.Unit")\n'
+            )
+            violations = find_layering_violations(
+                repo_root,
+                LayeringContract(
+                    layers={"utils": 0, "sources": 4},
+                    app_packages={
+                        "one": "sources.one",
+                        "properties": "utils.properties",
+                    },
+                ),
+            )
+        self.assertEqual(
+            [violation.split(" (")[0] for violation in violations],
+            [
+                "utils/hooks.py:1 imports sources.one",
+                "utils/hooks.py:2 imports sources.one",
+            ],
+        )
+
+    def test_django_relation_strings_are_dependencies(self):
+        with TemporaryDirectory() as directory:
+            repo_root = Path(directory)
+            (repo_root / "shared").mkdir()
+            (repo_root / "shared" / "models.py").write_text(
+                'models.ForeignKey("pilot.Showcase", on_delete=SET_NULL)\n'
+                'OneToOneField(to="pilot.Data", on_delete=CASCADE)\n'
+                'models.ManyToManyField("self", through="pilot.Assignment")\n'
+                'ForeignKey("Local", on_delete=CASCADE)\n'
+                "models.ForeignKey(link.model, on_delete=SET_NULL)\n"
+            )
+            violations = find_layering_violations(
+                repo_root,
+                LayeringContract(
+                    layers={"shared": 0, "products": 1},
+                    app_packages={"pilot": "products.pilot"},
+                ),
+            )
+        self.assertEqual(
+            [violation.split(" (")[0] for violation in violations],
+            [f"shared/models.py:{line} imports products.pilot" for line in (1, 2, 3)],
+        )
+
+    def test_nested_product_cannot_be_required_by_its_parent_app(self):
+        with TemporaryDirectory() as directory:
+            repo_root = Path(directory)
+            domain = repo_root / "sources" / "one"
+            domain.mkdir(parents=True)
+            (domain / "urls.py").write_text(
+                'include("sources.one.product.urls")\n'
+                "from . import product\n"
+                "from .product.views import Example\n"
+            )
+            violations = find_layering_violations(
+                repo_root,
+                LayeringContract(layers={"sources": 4, "sources.one.product": 5}),
+            )
+
+        self.assertEqual(
+            [violation.split(" (")[0] for violation in violations],
+            [
+                "sources/one/urls.py:1 imports sources.one.product.urls",
+                "sources/one/urls.py:2 imports sources.one.product",
+                "sources/one/urls.py:3 imports sources.one.product.views",
+            ],
+        )
+
     def test_non_test_code_only_imports_same_or_lower_layers(self):
         repo_root = Path(__file__).resolve().parents[2]
 
@@ -80,13 +210,15 @@ class LayeringContractTests(SimpleTestCase):
                     "inventories": 3,
                     "layer_manager": 3,
                     "sources": 4,
+                    "sources.waste_collection.waste_atlas": 5,
                     "case_studies": 5,
                     "interfaces": 5,
                 },
-                allowed_upward_imports={
-                    ("brit/urls.py", "sources.registry"),
-                    ("inventories/models.py", "sources"),
+                independent_apps={
+                    f"sources.{path.parent.name}"
+                    for path in (repo_root / "sources").glob("*/apps.py")
                 },
+                app_packages={app.label: app.name for app in apps.get_app_configs()},
             ),
         )
 

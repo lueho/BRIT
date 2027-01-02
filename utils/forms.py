@@ -105,14 +105,14 @@ class CreateInlineMixin:
         js = ("js/create_inline.min.js",)
 
 
-class ModalFormMixin(NoFormTagMixin, PopRequestMixin):
+class ModalFormMixin(PopRequestMixin, NoFormTagMixin):
     """
     Mixin that utilizes the django-bootstrap-modal-forms package to make regular forms usable in bootstrap modal forms.
     Use only with django's Form class. For the same effect on the ModalForm class, use ModalModelFormMixin, instead.
     """
 
 
-class ModalModelFormMixin(NoFormTagMixin, PopRequestMixin, CreateUpdateAjaxMixin):
+class ModalModelFormMixin(PopRequestMixin, NoFormTagMixin, CreateUpdateAjaxMixin):
     """
     Mixin that utilizes the django-bootstrap-modal-forms package to make regular forms usable in bootstrap modal forms.
     Use only with ModelForm class. For the same effect on the regular Form class, use ModalModelFormMixin, instead.
@@ -357,7 +357,7 @@ class M2MInlineModelFormSetMixin:
         return super().get_context_data(**kwargs)
 
 
-class UserCreatedObjectFormMixin:
+class UserCreatedObjectFormMixin(PopRequestMixin):
     """
     Mixin that validates all UserCreatedObject references in the form have
     proper permissions for the current user.
@@ -407,18 +407,7 @@ class UserCreatedObjectFormMixin:
         cls.__init__ = init_with_policy_choices
 
     def __init__(self, *args, **kwargs):
-        """Capture the request and scope governed choice fields."""
-        has_pop_request_mixin = any(
-            cls.__name__ == "PopRequestMixin" for cls in self.__class__.__mro__
-        )
-
-        if not has_pop_request_mixin:
-            request = kwargs.pop("request", None)
-            if request is not None:
-                self.request = request
-            elif not hasattr(self, "request"):
-                self.request = None
-
+        """Scope governed choice fields after the form consumes the request."""
         super().__init__(*args, **kwargs)
         self._apply_policy_choice_querysets()
 
@@ -549,116 +538,6 @@ class UserCreatedObjectFormMixin:
                     )
 
         return cleaned_data
-
-
-class SourcesFieldMixin:
-    """
-    Mixin for ModelForms that adds a sources M2M field with SourceListWidget.
-
-    This mixin handles:
-    1. Automatic widget setup (SourceListWidget with autocomplete)
-    2. Queryset population for validation (assigned + submitted sources)
-    3. Makes sources field optional by default
-
-    Note: Permission validation is handled by UserCreatedObjectFormMixin.clean()
-    This mixin only needs to ensure submitted/assigned sources are in the queryset
-    so Django's validation doesn't reject them before our permission check runs.
-
-    Usage:
-        class MyModelForm(UserCreatedObjectFormMixin, SourcesFieldMixin, SimpleModelForm):
-            class Meta:
-                model = MyModel
-                fields = ('name', 'sources', ...)
-
-        # In the view, pass request to the form:
-        def get_form_kwargs(self):
-            kwargs = super().get_form_kwargs()
-            kwargs['request'] = self.request
-            return kwargs
-
-    The mixin expects:
-    - Form to be used with a model that has a 'sources' M2M relationship
-    - 'sources' to be listed in Meta.fields
-    - View to pass 'request' in get_form_kwargs() (for UserCreatedObjectFormMixin)
-    """
-
-    def __init__(self, *args, **kwargs):
-        from utils.widgets import SourceListWidget
-
-        # Capture data BEFORE calling super().__init__ (parent consumes it)
-        data = kwargs.get("data")
-
-        request = kwargs.get("request")
-
-        # DON'T pop 'request' if another mixin already handles it
-        # Check if PopRequestMixin or UserCreatedObjectFormMixin is in the MRO
-        has_request_handler = any(
-            cls.__name__ in ("PopRequestMixin", "UserCreatedObjectFormMixin")
-            for cls in self.__class__.__mro__
-        )
-
-        if not has_request_handler:
-            # Regular form - pop request ourselves before super().__init__()
-            kwargs.pop("request", None)
-
-        super().__init__(*args, **kwargs)
-
-        # Ensure sources field exists and has proper widget
-        if "sources" not in self.fields:
-            return  # Field not included in this form, skip mixin logic
-
-        sources_field = self.fields["sources"]
-        source_model = sources_field.queryset.model
-
-        # Configure the sources field
-        sources_field.required = False  # Sources are optional
-
-        # Set widget unless the form already declares a customized one
-        from django.forms.widgets import SelectMultiple
-
-        if type(sources_field.widget) is SelectMultiple:
-            sources_field.widget = SourceListWidget(
-                autocomplete_url="source-autocomplete", label_field="label"
-            )
-
-        if isinstance(sources_field.widget, SourceListWidget):
-            from django.apps import apps
-
-            from utils.object_management.policy import decide
-
-            # Resolve models lazily: utils (L0) must not statically import
-            # bibliography (L1). Source comes from the injected field.
-            author_model = apps.get_model("bibliography", "Author")
-            user = getattr(request or getattr(self, "request", None), "user", None)
-            sources_field.widget.can_create_source = decide(
-                user, "create", source_model
-            ).allowed
-            sources_field.widget.can_create_author = decide(
-                user, "create", author_model
-            ).allowed
-
-        # Populate queryset with assigned + submitted sources for validation
-        # Permission check happens in UserCreatedObjectFormMixin.clean()
-        source_ids = set()
-
-        # Add currently assigned sources
-        if self.instance and self.instance.pk and hasattr(self.instance, "sources"):
-            source_ids.update(self.instance.sources.values_list("id", flat=True))
-
-        # Add submitted sources (from POST data, honouring formset prefixes)
-        sources_key = self.add_prefix("sources")
-        if data and sources_key in data:
-            for sid in data.getlist(sources_key):
-                try:
-                    source_ids.add(int(sid))
-                except (ValueError, TypeError):
-                    continue
-
-        # Set queryset to include all relevant sources (permission check in clean())
-        if source_ids:
-            sources_field.queryset = source_model.objects.filter(id__in=source_ids)
-        else:
-            sources_field.queryset = source_model.objects.none()
 
 
 # ==============================================================================

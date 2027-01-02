@@ -32,7 +32,6 @@ from contextlib import ExitStack
 from functools import reduce
 from operator import or_
 
-from django.apps import apps
 from django.contrib import admin, messages
 from django.contrib.admin.utils import get_fields_from_path
 from django.contrib.contenttypes.models import ContentType
@@ -55,10 +54,10 @@ from .policy import (
 from .registry import (
     KIND_OWNED,
     KIND_REVIEWABLE,
-    REVIEWABLE_MODELS,
     administrator_managed,
     allows_unattached_create,
     model_policy,
+    registered_models,
     resolve_create_parent,
     root_model,
 )
@@ -1107,13 +1106,7 @@ class ReviewActionAdmin(admin.ModelAdmin):
             return queryset
 
         filters = []
-        for label in REVIEWABLE_MODELS:
-            model = apps.get_model(label)
-            if model is None:
-                continue
-            policy = model_policy(model)
-            if policy is None or policy.kind != KIND_REVIEWABLE:
-                continue
+        for model in registered_models(KIND_REVIEWABLE):
             ct = ContentType.objects.get_for_model(model)
             # Own and directly/group-shared root history; model moderators
             # additionally see everything the core visibility exposes,

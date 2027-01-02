@@ -7,7 +7,7 @@ from users.roles import is_privileged_permission, role_state
 
 class Command(BaseCommand):
     help = (
-        "Report or reconcile managed role permissions. "
+        "Report or reconcile managed role permissions for installed apps. "
         "Default is a dry-run; use --apply to add missing grants and revoke "
         "privileged grants outside the manifest, or --check to fail on drift."
     )

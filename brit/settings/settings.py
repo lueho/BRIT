@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from celery.schedules import crontab
+from django.core.exceptions import ImproperlyConfigured
 from django.core.management.utils import get_random_secret_key
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -20,6 +21,58 @@ TEST_RUNNER = "utils.tests.testrunner.SerialAwareTestRunner"
 
 ALLOWED_HOSTS = []
 
+BRIT_CORE_ONLY = os.environ.get("BRIT_CORE_ONLY", "").lower() in {"1", "true", "yes"}
+
+_SOURCE_DOMAINS = (
+    "roadside_trees",
+    "urban_green_spaces",
+    "greenhouses",
+    "waste_collection",
+    "sotasen",
+)
+
+
+def _enabled_modules(setting, available):
+    if BRIT_CORE_ONLY:
+        return ()
+    if setting not in os.environ:
+        return tuple(available)
+    selected = {name.strip() for name in os.environ[setting].split(",") if name.strip()}
+    unknown = selected.difference(available)
+    if unknown:
+        raise ImproperlyConfigured(
+            f"Unknown {setting}: {', '.join(sorted(unknown))}. "
+            f"Available: {', '.join(available)}"
+        )
+    return tuple(name for name in available if name in selected)
+
+
+BRIT_SOURCE_DOMAINS = _enabled_modules("BRIT_SOURCE_DOMAINS", _SOURCE_DOMAINS)
+_PRODUCT_APPS = {}
+if "waste_collection" in BRIT_SOURCE_DOMAINS:
+    _PRODUCT_APPS["waste_atlas"] = "sources.waste_collection.waste_atlas"
+_PRODUCT_APPS["closecycle"] = "case_studies.closecycle"
+_PRODUCT_APPS["simucf"] = "interfaces.simucf"
+BRIT_PRODUCTS = _enabled_modules("BRIT_PRODUCTS", _PRODUCT_APPS)
+DOMAIN_APPS = []
+if not BRIT_CORE_ONLY:
+    DOMAIN_APPS = [
+        "django.contrib.gis",
+        "rest_framework_gis",
+        "leaflet",
+        "maps.apps.MapsConfig",
+        "distributions.apps.DistributionsConfig",
+        "bibliography.apps.BibliographyConfig",
+        "materials.apps.MaterialsConfig",
+        "maps.population.apps.PopulationConfig",
+        "processes",
+        "inventories.apps.InventoriesConfig",
+        "sources.apps.SourcesConfig",
+        *(f"sources.{name}" for name in BRIT_SOURCE_DOMAINS),
+        "layer_manager.apps.LayerManagerConfig",
+        *(_PRODUCT_APPS[name] for name in BRIT_PRODUCTS),
+    ]
+
 INSTALLED_APPS = [
     "django.contrib.sites",
     "registration",
@@ -35,40 +88,28 @@ INSTALLED_APPS = [
     "django.contrib.postgres",
     "crispy_forms",
     "crispy_bootstrap5",
-    "django.contrib.gis",
     "extra_views",
     "rest_framework",
     "rest_framework.authtoken",
-    "rest_framework_gis",
-    "leaflet",
     "cookie_consent",
     "ambient_toolbox",
     "users.apps.UsersConfig",
     "utils.apps.UtilsConfig",
-    "maps.apps.MapsConfig",
     "brit.apps.BRITConfig",
-    "distributions.apps.DistributionsConfig",
-    "bibliography.apps.BibliographyConfig",
-    "materials.apps.MaterialsConfig",
-    "maps.population.apps.PopulationConfig",
-    "processes",
-    "inventories.apps.InventoriesConfig",
-    "sources.apps.SourcesConfig",
-    "sources.roadside_trees.apps.RoadsideTreesConfig",
-    "sources.urban_green_spaces.apps.UrbanGreenSpacesConfig",
-    "sources.greenhouses.apps.GreenhousesConfig",
-    "sources.waste_collection.apps.WasteCollectionConfig",
-    "sources.sotasen.apps.SotasenConfig",
-    "layer_manager.apps.LayerManagerConfig",
-    "sources.waste_collection.waste_atlas.apps.WasteAtlasConfig",
-    "case_studies.closecycle.apps.ClosecycleConfig",
-    "interfaces.simucf.apps.SimucfConfig",
+    *DOMAIN_APPS,
     "utils.file_export.apps.FileExportConfig",
     "utils.properties.apps.PropertiesConfig",
     "utils.object_management.apps.ObjectManagementConfig",
     "django.forms",
     "django_filters",
 ]
+
+POSTGRES_ENGINE = (
+    "django.db.backends.postgresql"
+    if BRIT_CORE_ONLY
+    else "django.contrib.gis.db.backends.postgis"
+)
+MAP_MIDDLEWARE = [] if BRIT_CORE_ONLY else ["maps.middleware.CacheMonitoringMiddleware"]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
@@ -80,7 +121,7 @@ MIDDLEWARE = [
     "ambient_toolbox.middleware.current_user.CurrentUserMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    "maps.middleware.CacheMonitoringMiddleware",
+    *MAP_MIDDLEWARE,
     "django_tomselect.middleware.TomSelectMiddleware",
 ]
 
@@ -363,27 +404,31 @@ CELERY_BEAT_SCHEDULE = {
         "task": "users.tasks.cleanup_expired_registrations",
         "schedule": crontab(hour=5, minute=0),
     },
+}
+
+if not BRIT_CORE_ONLY:
     # Safety net for the GeoJSON caches: data changes already trigger warmup
     # via signals, and a warmup is queued on every worker start, but a daily
     # pass also covers cache evictions/flushes that no signal observes.
-    "warm-geojson-caches": {
+    CELERY_BEAT_SCHEDULE["warm-geojson-caches"] = {
         "task": "warm_all_geojson_caches",
         "schedule": crontab(hour=3, minute=0),
         "kwargs": {"queue_subtasks": True},
-    },
-    # Orphans also arise from API mutations and imports, which do not trigger
-    # the post-save cleanup in the collection form.
-    "cleanup-orphaned-waste-flyers": {
-        "task": "cleanup_orphaned_waste_flyers",
-        "schedule": crontab(hour=4, minute=30),
-    },
+    }
     # Monthly re-validation catches link rot on municipal pages and covers
     # sources imported before the post-save URL check existed.
-    "recheck-stale-source-urls": {
+    CELERY_BEAT_SCHEDULE["recheck-stale-source-urls"] = {
         "task": "check_stale_source_urls",
         "schedule": crontab(day_of_month=1, hour=2, minute=30),
-    },
-}
+    }
+
+if "waste_collection" in BRIT_SOURCE_DOMAINS:
+    # Orphans also arise from API mutations and imports, which do not trigger
+    # the post-save cleanup in the collection form.
+    CELERY_BEAT_SCHEDULE["cleanup-orphaned-waste-flyers"] = {
+        "task": "cleanup_orphaned_waste_flyers",
+        "schedule": crontab(hour=4, minute=30),
+    }
 
 GEO_BORDER_TOLERANCE = 0.005  # Tolerance for border detection in degrees for EPSG 4326
 
@@ -421,16 +466,6 @@ TOMSELECT = {
     },
     "ENABLE_LOGGING": False,
 }
-
-# Review Dashboard Configuration
-# Prioritize waste collection collection and its values for the review dashboard
-# (even if no items currently in review). This helps moderators quickly access
-# the most commonly reviewed content types.
-REVIEW_DASHBOARD_PRIORITY_MODELS = [
-    "waste_collection.Collection",
-    "waste_collection.CollectionPropertyValue",
-    "waste_collection.AggregatedCollectionPropertyValue",
-]
 
 # Number of items to display per page in review dashboard
 REVIEW_DASHBOARD_PAGE_SIZE = 20

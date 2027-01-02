@@ -40,6 +40,31 @@ details.
 BRIT is under constant development. Please feel free to leave any kind of feedback at
 [info@bioresource-tools.net](mailto:info@bioresource-tools.net)
 
+## Choosing the installed modules
+
+The default installation includes all apps. For a new installation, set the
+following options in `brit/settings/.env` before starting Compose. The database
+initializer, web server and Celery workers must use the same settings.
+
+| Setting | Installed modules |
+| --- | --- |
+| `BRIT_CORE_ONLY=1` | Foundation (`brit`, `users`, `utils`) with accounts, permissions, shared object management, properties, exports and public pages. This setting takes precedence over source and product selection. |
+| `BRIT_SOURCE_DOMAINS=greenhouses,roadside_trees` | The application with just these two source domains. |
+| `BRIT_SOURCE_DOMAINS=` | The application with the shared Sources hub and no source domains. |
+| `BRIT_PRODUCTS=closecycle,simucf` | CLOSECYCLE and SimuCF alongside the selected source domains. |
+| `BRIT_PRODUCTS=` | The selected source domains and shared apps without product apps. |
+
+Source names are `greenhouses`, `roadside_trees`, `urban_green_spaces`,
+`waste_collection` and `sotasen`. By default BRIT installs all compatible
+products. The `waste_atlas` product requires `waste_collection` and includes the
+BRIT-EU results and R analysis pages. The core uses the PostgreSQL backend.
+Installations with Maps use PostGIS.
+
+When adding a module to an existing installation, run
+`python manage.py bootstrap_database` and `python manage.py sync_roles --apply`
+with the new settings. Role checks cover installed apps. Disabling an app
+retains its tables and grants for later use.
+
 ## Repository boundaries
 
 This repository is the published open-source BRIT application. Raw data,

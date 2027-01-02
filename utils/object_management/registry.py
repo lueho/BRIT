@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 
 from django.apps import apps
-from django.core.exceptions import FieldDoesNotExist
+from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
 from django.db.models import ForeignKey
 
 KIND_REVIEWABLE = "reviewable"
@@ -16,189 +16,73 @@ class ModelPolicy:
     parent_path: str | None = None
     contributor: bool = False
     published_attachment: str | None = None
+    administrator_managed: bool = False
+    generated: tuple[str, str] | None = None  # marker field, source pointer
+    check_url: bool = False
+    property_model: str | None = None
 
 
-REVIEWABLE_MODELS = frozenset(
-    {
-        "bibliography.author",
-        "bibliography.licence",
-        "bibliography.source",
-        "closecycle.showcase",
-        "distributions.period",
-        "distributions.temporaldistribution",
-        "distributions.timestep",
-        "greenhouses.culture",
-        "greenhouses.greenhouse",
-        "greenhouses.greenhousegrowthcycle",
-        "greenhouses.growthshare",
-        "inventories.factorlookuptable",
-        "inventories.inventoryfactor",
-        "inventories.scenario",
-        "inventories.streamtemplate",
-        "inventories.temporalprofile",
-        "maps.catchment",
-        "maps.catchmentrevision",
-        "maps.categoricalattribute",
-        "maps.geodataset",
-        "maps.lauregion",
-        "maps.location",
-        "maps.mapconfiguration",
-        "maps.maplayerconfiguration",
-        "maps.maplayerstyle",
-        "maps.nutsregion",
-        "maps.region",
-        "maps.regionboundary",
-        "maps.regionattributetextvalue",
-        "maps.regionattributevalue",
-        "maps.regionproperty",
-        "materials.analyticalmethod",
-        "materials.basematerial",
-        "materials.componentmeasurement",
-        "materials.composition",
-        "materials.material",
-        "materials.materialcategory",
-        "materials.materialcomponent",
-        "materials.materialcomponentgroup",
-        "materials.materialproperty",
-        "materials.materialpropertygroup",
-        "materials.materialpropertyvalue",
-        "materials.sample",
-        "materials.samplegroup",
-        "materials.sampleseries",
-        "processes.process",
-        "processes.processcategory",
-        "properties.property",
-        "properties.unit",
-        "simucf.inputmaterial",
-        "waste_collection.aggregatedcollectionpropertyvalue",
-        "waste_collection.binconfiguration",
-        "waste_collection.collection",
-        "waste_collection.collectioncatchment",
-        "waste_collection.collectioncountoptions",
-        "waste_collection.collectionfrequency",
-        "waste_collection.collectionpropertyvalue",
-        "waste_collection.collectionseason",
-        "waste_collection.collectionsystem",
-        "waste_collection.collector",
-        "waste_collection.feesystem",
-        "waste_collection.wastecategory",
-        "waste_collection.wastecomponent",
-        "waste_collection.wasteflyer",
-    }
-)
-
-CURATED_MODELS = frozenset(
-    {
-        "maps.catchmentrevision",
-        "maps.lauregion",
-        "maps.mapconfiguration",
-        "maps.maplayerconfiguration",
-        "maps.maplayerstyle",
-        "maps.nutsregion",
-        "maps.regionboundary",
-    }
-)
-
-# Owned children whose runtime relation/column configuration additionally
-# requires explicit application administration on every mutation — including
-# create, edit, delete, reassignment, and editable-scope listing. Ordinary
-# owned children not listed here remain governed solely by parent authority.
-ADMINISTRATOR_MANAGED_CHILDREN = frozenset(
-    {
-        "maps.geodatasetcolumnpolicy",
-        "maps.geodatasetruntimeconfiguration",
-    }
-)
-
-OWNED_CHILDREN = {
-    "bibliography.sourceauthor": "source",
-    "closecycle.showcasematerial": "showcase",
-    "closecycle.showcaseprocess": "showcase",
-    "distributions.timestep": "distribution",
-    "greenhouses.greenhousegrowthcycle": "greenhouse",
-    "greenhouses.growthshare": "timestepset__growth_cycle__greenhouse",
-    "greenhouses.growthtimestepset": "growth_cycle__greenhouse",
-    "inventories.factorlookupentry": "table",
-    "inventories.inventorystream": "scenario",
-    "inventories.scenarioinventoryconfiguration": "scenario",
-    "inventories.streamfactor": "stream__scenario",
-    "inventories.streamfilter": "stream__scenario",
-    "inventories.streamtemplatefactor": "template",
-    "inventories.streamtemplatefilter": "template",
-    "inventories.temporalprofileshare": "profile",
-    "maps.geodatasetcolumnpolicy": "dataset",
-    "maps.geodatasetruntimeconfiguration": "dataset",
-    "maps.georeferencedcatchment": "catchment_ptr",
-    "maps.georeferencednutsregion": "nutsregion_ptr",
-    "maps.georeferencedregion": "region_ptr",
-    "materials.composition": "sample",
-    "materials.sampleauthor": "sample",
-    "materials.sampleexternalrecord": "sample",
-    "processes.processauthor": "process",
-    "processes.processinforesource": "process",
-    "processes.processlink": "process",
-    "processes.processmaterial": "process",
-    "processes.processoperatingparameter": "process",
-    "processes.processsource": "process",
-}
-
-PUBLIC_CATALOGUE_MODELS = frozenset(
-    {
-        "closecycle.biogasplantssweden",
-        "greenhouses.nantesgreenhouses",
-        "roadside_trees.hamburgroadsidetrees",
-        "urban_green_spaces.hamburggreenareas",
-    }
-)
-
-INDEPENDENT_EVIDENCE = {
-    "maps.regionattributetextvalue": "region",
-    "maps.regionattributevalue": "region",
-    "materials.componentmeasurement": "sample",
-    "materials.materialpropertyvalue": "sample",
-    "waste_collection.aggregatedcollectionpropertyvalue": "collections",
-    "waste_collection.collectionpropertyvalue": "collection",
-}
-
-PUBLISHED_ATTACHMENT_SCOPES = {
-    "maps.regionattributetextvalue": "read",
-    "maps.regionattributevalue": "read",
-    "materials.materialpropertyvalue": "collaborator",
-    "waste_collection.aggregatedcollectionpropertyvalue": "read",
-    "waste_collection.collectionpropertyvalue": "read",
-}
-
-# Declarative per-record generated-projection profiles:
-# model label -> (marker field, source pointer field). Rows whose marker is
-# true are read-only projections governed by their linked raw source
-# evidence; the class-level policy keeps describing raw records.
-GENERATED_PROJECTIONS = {
-    "waste_collection.aggregatedcollectionpropertyvalue": (
-        "is_derived",
-        "derived_from",
-    ),
-    "waste_collection.collectionpropertyvalue": ("is_derived", "derived_from"),
-}
+PUBLIC_CATALOGUE = ModelPolicy(KIND_PUBLIC_CATALOGUE)
 
 
-def _build_policies():
+def reviewable(
+    *,
+    contributor=True,
+    parent_path=None,
+    published_attachment=None,
+    generated=None,
+    check_url=False,
+    property_model=None,
+):
+    return ModelPolicy(
+        KIND_REVIEWABLE,
+        contributor=contributor,
+        parent_path=parent_path,
+        published_attachment=published_attachment,
+        generated=generated,
+        check_url=check_url,
+        property_model=property_model,
+    )
+
+
+def owned(parent_path, *, administrator_managed=False):
+    return ModelPolicy(
+        KIND_OWNED,
+        parent_path=parent_path,
+        administrator_managed=administrator_managed,
+    )
+
+
+def collect_model_policies(app_configs):
+    """Qualify each installed app's declarations with its own Django label."""
     policies = {}
-    owned_labels = frozenset(OWNED_CHILDREN)
-    for label in REVIEWABLE_MODELS - owned_labels:
-        policies[label] = ModelPolicy(
-            kind=KIND_REVIEWABLE,
-            parent_path=INDEPENDENT_EVIDENCE.get(label),
-            contributor=label not in CURATED_MODELS,
-            published_attachment=PUBLISHED_ATTACHMENT_SCOPES.get(label),
-        )
-    for label, parent_path in OWNED_CHILDREN.items():
-        policies[label] = ModelPolicy(kind=KIND_OWNED, parent_path=parent_path)
-    for label in PUBLIC_CATALOGUE_MODELS:
-        policies[label] = ModelPolicy(kind=KIND_PUBLIC_CATALOGUE)
+    for config in app_configs:
+        for name, policy in getattr(config, "object_policies", {}).items():
+            if not name.isidentifier() or name != name.lower():
+                raise ImproperlyConfigured(
+                    f"{config.label}.object_policies requires local lowercase model "
+                    f"names, got {name!r}."
+                )
+            policies[f"{config.label}.{name}"] = policy
     return policies
 
 
-MODEL_POLICIES = _build_policies()
+# Celery imports this module before Django populates the application registry.
+# Keep references held by early imports valid when ready() loads the policies.
+MODEL_POLICIES: dict[str, ModelPolicy] = {}
+OWNED_CHILDREN: dict[str, str] = {}
+
+
+def load_model_policies(app_configs):
+    policies = collect_model_policies(app_configs)
+    MODEL_POLICIES.clear()
+    MODEL_POLICIES.update(policies)
+    OWNED_CHILDREN.clear()
+    OWNED_CHILDREN.update(
+        (label, policy.parent_path)
+        for label, policy in policies.items()
+        if policy.kind == KIND_OWNED
+    )
 
 
 def model_policy(model):
@@ -217,16 +101,14 @@ def administrator_managed(model):
     Parent authority, lifecycle state, and capability checks still apply; the
     administrator requirement is strictly additive.
     """
-    meta = getattr(model, "_meta", None)
-    label = getattr(meta, "label_lower", None) if meta is not None else None
-    return label in ADMINISTRATOR_MANAGED_CHILDREN
+    policy = model_policy(model)
+    return policy is not None and policy.administrator_managed
 
 
 def generated_profile(model):
     """Return the declared ``(marker, pointer)`` generated profile or None."""
-    meta = getattr(model, "_meta", None)
-    label = getattr(meta, "label_lower", None) if meta is not None else None
-    return GENERATED_PROJECTIONS.get(label)
+    policy = model_policy(model)
+    return policy.generated if policy else None
 
 
 def record_policy(obj):

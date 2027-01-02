@@ -145,15 +145,15 @@ class NumericMeasurementMixinTestCase(TestCase):
 
         self.assertIsNone(measurement.measurement_unit_label)
 
-    def test_display_values_round_for_collection_style_properties(self):
+    def test_display_precision_is_not_inferred_from_an_unrelated_property_name(self):
         measurement = self.DummyMeasurement(
-            property_obj=SimpleNamespace(name="specific waste collected"),
+            property_obj=SimpleNamespace(name="Connection rate"),
             average=12.34,
             standard_deviation=0.56,
         )
 
-        self.assertEqual(measurement.display_average, 12.3)
-        self.assertEqual(measurement.display_standard_deviation, 0.6)
+        self.assertEqual(measurement.display_average, 12.34)
+        self.assertEqual(measurement.display_standard_deviation, 0.56)
 
     def test_custom_field_mapping_supports_attribute_value_patterns(self):
         measurement = self.DummyAttributeMeasurement(

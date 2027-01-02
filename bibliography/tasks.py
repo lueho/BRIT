@@ -9,6 +9,7 @@ from django.utils import timezone
 from brit.celery import app
 from utils.object_management.permissions import filter_queryset_for_user
 
+from .apps import get_url_source_types
 from .filters import SourceFilter
 from .models import Source
 from .utils import check_url
@@ -47,9 +48,7 @@ def check_source_urls(params, user_id=None):
     # to what that user may read so forged filter params cannot schedule
     # writes on invisible records.
     qs = filter_queryset_for_user(qs, user)
-    signatures = []
-    for _i, flyer in enumerate(qs):
-        signatures.append(check_source_url.s(flyer.pk))
+    signatures = [check_source_url.s(source.pk) for source in qs]
     callback = check_source_urls_callback.s()
     task_chord = chord(signatures)(callback)
     return task_chord
@@ -69,12 +68,11 @@ def check_stale_source_urls(stale_days=30):
         .filter(Q(url_checked__isnull=True) | Q(url_checked__lt=stale_before))
         .values_list("pk", "type")
     )
-    # Waste flyers need their own task, which also recovers broken URLs from
-    # Wayback snapshots. Dispatch it by name: bibliography must not import
-    # from sources.
+    # Records can outlive the app that supplied a specialized URL checker.
+    url_types = get_url_source_types()
     signatures = [
-        app.signature("check_wasteflyer_url", args=(pk,))
-        if source_type == "waste_flyer"
+        app.signature(url_types[source_type].check_task, args=(pk,))
+        if source_type in url_types
         else check_source_url.s(pk)
         for pk, source_type in rows
     ]

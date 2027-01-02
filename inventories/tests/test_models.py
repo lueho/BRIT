@@ -1,4 +1,3 @@
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -244,35 +243,56 @@ class ScenarioTestCase(TestCase):
             algorithm,
         )
 
-    @patch("inventories.models.importlib.import_module")
-    @patch("inventories.models.pkgutil.iter_modules")
-    def test_available_modules_includes_nested_sources_inventory_modules(
-        self, mock_iter_modules, mock_import_module
-    ):
-        mock_iter_modules.return_value = [
-            SimpleNamespace(name="greenhouses", ispkg=True),
-            SimpleNamespace(name="tests", ispkg=True),
-            SimpleNamespace(name="views", ispkg=False),
-        ]
-
-        def import_module_side_effect(module_path):
-            if module_path == "sources.greenhouses.inventory.algorithms":
-                return SimpleNamespace(InventoryAlgorithms=object())
-            if module_path == "sources.tests.inventory.algorithms":
-                raise ModuleNotFoundError(name="sources.tests.inventory")
-            raise AssertionError(f"Unexpected import attempt: {module_path}")
-
-        mock_import_module.side_effect = import_module_side_effect
-
+    def test_available_modules_come_from_installed_providers(self):
         self.assertEqual(
             InventoryAlgorithm.available_modules(),
             [
                 "inventories.algorithms",
                 "flexibi_hamburg",
                 "sources.greenhouses.inventory.algorithms",
+                "sources.roadside_trees.inventory.algorithms",
+                "sources.sotasen.inventory.algorithms",
+                "sources.urban_green_spaces.inventory.algorithms",
             ],
         )
-        mock_iter_modules.assert_called_once()
+
+    def test_park_algorithm_resolves_historical_and_current_references(self):
+        algorithm = InventoryAlgorithm.objects.create(
+            name="Park Algorithm",
+            source_module="flexibi_hamburg",
+            function_name="hamburg_park_production",
+            geodataset=GeoDataset.objects.get(name="Test Dataset"),
+        )
+
+        self.assertEqual(
+            algorithm.module_path, "sources.urban_green_spaces.inventory.algorithms"
+        )
+        for module in (
+            "flexibi_hamburg",
+            "case_studies.flexibi_hamburg.algorithms",
+            "sources.roadside_trees.inventory.algorithms",
+            algorithm.module_path,
+        ):
+            with self.subTest(module=module):
+                reference = f"{module}:hamburg_park_production"
+                self.assertEqual(
+                    InventoryAlgorithm.from_task_reference(reference), algorithm
+                )
+                self.assertEqual(
+                    InventoryAlgorithm.build_task_reference(
+                        module, "hamburg_park_production"
+                    ),
+                    algorithm.task_reference,
+                )
+
+    def test_unregistered_algorithm_is_never_imported(self):
+        algorithm = InventoryAlgorithm(
+            source_module="unregistered.algorithms", function_name="example"
+        )
+        with patch("importlib.import_module") as importer:
+            with self.assertRaisesRegex(ModuleNotFoundError, "unregistered.algorithms"):
+                algorithm.execute()
+        importer.assert_not_called()
 
     def test_inventory_algorithm_execute_uses_resolved_callable(self):
         algorithm = InventoryAlgorithm.objects.create(

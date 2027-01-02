@@ -356,6 +356,26 @@ class ShowCaseCRUDViewsTestCase(AbstractTestCases.UserCreatedObjectCRUDViewTestC
 
         self.assertEqual(len(one), len(two))
 
+    def test_scenario_only_links_to_a_visible_showcase(self):
+        region = Region.objects.create(
+            name="Public region", publication_status="published"
+        )
+        showcase = Showcase.objects.create(name="Linked pilot", region=region)
+        scenario = Scenario.objects.create(
+            name="Public scenario",
+            region=region,
+            showcase=showcase,
+            publication_status="published",
+        )
+        page = self.client.get(scenario.get_absolute_url())
+        self.assertNotContains(page, showcase.name)
+        self.assertNotContains(page, showcase.get_absolute_url())
+        Showcase.objects.filter(pk=showcase.pk).update(publication_status="published")
+        page = self.client.get(scenario.get_absolute_url())
+        self.assertContains(page, "CLOSECYCLE showcase")
+        self.assertContains(page, showcase.name)
+        self.assertContains(page, showcase.get_absolute_url())
+
     def test_scenario_cards_show_headline_results_of_evaluated_scenarios(self):
         showcase = self.published_object
         feedstock = Material.objects.create(

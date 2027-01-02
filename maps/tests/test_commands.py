@@ -22,6 +22,23 @@ from ..utils import (
 
 
 class WarmGeojsonCacheCommandTests(TestCase):
+    def test_domain_can_register_a_hyphenated_cache_option(self):
+        warmer = Mock()
+        out = io.StringIO()
+        command = "maps.management.commands.warm_geojson_cache"
+        with (
+            patch(
+                f"{command}.get_geojson_cache_options",
+                return_value={"example-trees": ("example", "Example trees")},
+            ),
+            patch(
+                f"{command}.get_source_domain_geojson_cache_warmers",
+                return_value=(("example", warmer),),
+            ),
+        ):
+            call_command("warm_geojson_cache", "--example-trees", "--async", stdout=out)
+        warmer.delay.assert_called_once_with()
+
     @patch(
         "maps.management.commands.warm_geojson_cache.get_source_domain_geojson_cache_warmers"
     )

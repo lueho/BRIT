@@ -40,6 +40,27 @@ This document provides a durable, high-level view of BRIT architecture. It is in
   through concrete models, serializers, or app-startup registration. Shared utilities
   must not import source-domain or reference-data apps for optional domain features.
 
+- **Installed apps**
+  The [installation settings](../../README.md#choosing-the-installed-modules)
+  select the foundation or an installation with selected sources and products. Each app declares
+  its own `object_policies` using local, lowercase model names. The object
+  management registry adds the app label at startup. Apps can also contribute
+  `role_crud_models`, `privileged_role_permissions` and review hooks.
+  Declare root URL mounts in `brit_url_mounts` and navigation in `module_link`
+  or `site_links` on the app config. Source plugins use the shared Sources
+  registry for domain routes. A nested product such as Waste Atlas owns
+  its own routes, including redirects, so its parent can run independently.
+
+- **Inventory integrations**
+  Apps declare algorithms through `inventory_provider`, including aliases for
+  saved jobs. A product can declare a `ScenarioLink` in `scenario_links` on
+  its app config. Inventories adds these nullable relationships during model
+  loading and uses them in forms, admin and permission-filtered scenario pages.
+  The product owns the migration. For example, `closecycle.0009_scenario_showcase`
+  replaces `inventories.0010_scenario_showcase` so existing installations keep
+  the same column and assignments. An installation that adds CLOSECYCLE later
+  gets the column when it runs migrations.
+
 - **App-owned sitemap contributions**
   The sitemap is composed in `brit.sitemap_registry`. Each app registers the public,
   indexable routes it owns from `AppConfig.ready()`; the curated tuple lives in the

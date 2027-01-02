@@ -28,16 +28,18 @@
          title="Detail">
         <i class="fas fa-circle-info"></i> <span class="d-none d-md-inline">Detail</span>
       </a>
-      <a class="btn btn-sm btn-outline-secondary"
-         href="{% url 'geodataset-table' pk=object.pk %}"
-         title="Table">
-        <i class="fas fa-list-ul"></i> <span class="d-none d-md-inline">Table</span>
-      </a>
-      <a class="btn btn-sm btn-outline-secondary"
-         href="{{ object.get_map_url }}"
-         title="Map">
-        <i class="fas fa-map"></i> <span class="d-none d-md-inline">Map</span>
-      </a>
+      {% if object.has_runtime %}
+        <a class="btn btn-sm btn-outline-secondary"
+           href="{% url 'geodataset-table' pk=object.pk %}"
+           title="Table">
+          <i class="fas fa-list-ul"></i> <span class="d-none d-md-inline">Table</span>
+        </a>
+        <a class="btn btn-sm btn-outline-secondary"
+           href="{{ object.get_map_url }}"
+           title="Map">
+          <i class="fas fa-map"></i> <span class="d-none d-md-inline">Map</span>
+        </a>
+      {% endif %}
       <a class="btn btn-sm btn-outline-secondary"
          href="{% url 'geodataset-list' %}"
          title="Open Explorer">
@@ -89,14 +91,16 @@
 
 {% block options_secondary_actions %}
   {{ block.super }}
-  <a class="btn btn-outline-primary w-100 mb-2"
-     href="{% url 'geodataset-table' pk=object.pk %}">
-    <i class="fas fa-table"></i> Open feature table
-  </a>
-  <a class="btn btn-outline-secondary w-100 mb-2"
-     href="{{ object.get_map_url }}">
-    <i class="fas fa-map"></i> Open filtered map
-  </a>
+  {% if object.has_runtime %}
+    <a class="btn btn-outline-primary w-100 mb-2"
+       href="{% url 'geodataset-table' pk=object.pk %}">
+      <i class="fas fa-table"></i> Open feature table
+    </a>
+    <a class="btn btn-outline-secondary w-100 mb-2"
+       href="{{ object.get_map_url }}">
+      <i class="fas fa-map"></i> Open filtered map
+    </a>
+  {% endif %}
   <a class="btn btn-outline-secondary w-100 mb-2"
      href="{% url 'geodataset-list' %}">
     <i class="fas fa-table-cells-large"></i> Explorer
@@ -109,7 +113,7 @@
 
 {% block javascript %}
   {{ block.super }}
-  <script src="{% static 'js/maps.min.js' %}"></script>
+  {% include "maps/includes/map_scripts.html" %}
   <script src="{% static 'js/streaming-geojson.min.js' %}"></script>
   {{ map_config|json_script:"mapConfig" }}
   <script type="text/javascript" nonce="{{ csp_nonce }}">

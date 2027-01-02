@@ -1,3 +1,4 @@
+from django.contrib import admin
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import MultiPolygon, Polygon
 from django.forms import formset_factory
@@ -24,6 +25,33 @@ def lau_borders():
 
 
 class GeoDataSetModelFormTestCase(TestCase):
+    def test_edit_preserves_legacy_model_while_provider_is_disabled(self):
+        region = Region.objects.create(
+            name="Region", country="DE", publication_status="published"
+        )
+        dataset = GeoDataset.objects.create(
+            name="Dataset", model_name="DisabledProvider", region=region
+        )
+        form = GeoDataSetModelForm(
+            instance=dataset,
+            data={
+                "name": "Updated name",
+                "region": str(region.pk),
+                "model_name": "",
+            },
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        dataset.refresh_from_db()
+        self.assertEqual(dataset.name, "Updated name")
+        self.assertEqual(dataset.model_name, "DisabledProvider")
+
+        model_admin = admin.site.get_model_admin(GeoDataset)
+        self.assertIn("model_name", model_admin.get_readonly_fields(None, dataset))
+        dataset.model_name = "NutsRegion"
+        self.assertNotIn("model_name", model_admin.get_readonly_fields(None, dataset))
+        self.assertIn("model_name", GeoDataSetModelForm(instance=dataset).fields)
+
     def test_form_includes_required_region_field(self):
         form = GeoDataSetModelForm()
 

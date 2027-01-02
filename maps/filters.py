@@ -7,7 +7,6 @@ from bibliography.models import Source
 from utils.filters import BaseCrispyFilterSet, UserCreatedObjectScopedFilterSet
 
 from .models import (
-    GIS_SOURCE_MODELS,
     Catchment,
     GeoDataset,
     Location,
@@ -15,6 +14,7 @@ from .models import (
     NutsVintage,
     Region,
 )
+from .registry import get_legacy_dataset_choices
 
 
 class CatchmentFilterSet(UserCreatedObjectScopedFilterSet):
@@ -164,7 +164,7 @@ class NutsRegionFilterSet(BaseCrispyFilterSet):
 
 class GeoDataSetFilterSet(UserCreatedObjectScopedFilterSet):
     name = CharFilter(lookup_expr="icontains", label="Name contains")
-    model_name = ChoiceFilter(choices=GIS_SOURCE_MODELS, label="Dataset type")
+    model_name = ChoiceFilter(choices=get_legacy_dataset_choices, label="Dataset type")
     region = ModelChoiceFilter(
         queryset=Region.objects.none(),
         widget=TomSelectModelWidget(

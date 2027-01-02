@@ -542,7 +542,6 @@ urlpatterns = [
         name="WasteCollectionIframe",
     ),
     path("api/", include(router.urls)),
-    path("waste-atlas/", include("sources.waste_collection.waste_atlas.urls")),
     path(
         "collections/export/",
         views.CollectionListFileExportView.as_view(),

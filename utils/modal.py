@@ -20,7 +20,7 @@ class PassRequestMixin:
 
 class PopRequestMixin:
     def __init__(self, *args, **kwargs):
-        self.request = kwargs.pop("request", None)
+        self.request = kwargs.pop("request", getattr(self, "request", None))
         super().__init__(*args, **kwargs)
 
 

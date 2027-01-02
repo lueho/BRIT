@@ -6,7 +6,11 @@ from django.template.defaultfilters import floatformat
 from django.utils.html import Urlizer
 from django.utils.safestring import mark_safe
 
+from brit.navigation import SiteLink, get_module_links, get_site_links
+
 register = template.Library()
+register.simple_tag(get_module_links, name="module_links")
+register.simple_tag(get_site_links, name="site_links")
 
 
 class _CitationUrlizer(Urlizer):
@@ -33,72 +37,32 @@ def user_in_group(user, group_name):
     return user.groups.filter(name=group_name).exists()
 
 
-# Sidebar sections are matched against the resolved route, not raw path
-# substrings. App-label sets cover every view of a module (including source
-# domain plugins mounted under their own path prefixes); stand-alone pages
-# are matched by URL name instead.
-NAV_SECTION_APP_LABELS = {
-    "maps": {"maps", "population", "nuts_import", "lau_import"},
-    "materials": {"materials"},
-    "sources": {
-        "sources",
-        "waste_collection",
-        "greenhouses",
-        "roadside_trees",
-        "urban_green_spaces",
-        "sotasen",
-    },
-    "processes": {"processes"},
-    "inventories": {"inventories"},
-    "bibliography": {"bibliography"},
-    "waste-atlas": {"waste_atlas"},
-    "object_management": {"object_management"},
-}
-
-NAV_SECTION_URL_NAMES = {
-    "home": {"home"},
-    "learning": {"learning"},
-    "r-analysis": {"r-analysis"},
-    "about": {"about"},
-    "privacy": {"privacypolicy"},
-}
-
-
-def _resolved_app_label(resolver_match):
-    """Return the app label owning the resolved view, or None."""
-    app_name = getattr(resolver_match, "app_name", None)
-    if app_name:
-        return app_name
-    namespaces = getattr(resolver_match, "namespaces", None) or []
-    if namespaces:
-        return namespaces[-1]
-    func = getattr(resolver_match, "func", None)
-    module = getattr(getattr(func, "view_class", None) or func, "__module__", "")
-    best = None
-    for config in apps.get_app_configs():
-        if module == config.name or module.startswith(f"{config.name}."):
-            if best is None or len(config.name) > len(best.name):
-                best = config
-    return best.label if best else None
+def _resolved_app_label(match):
+    """Use the owning app's section for nested modules and plugin views."""
+    label = match.app_name
+    if not label:
+        view = getattr(match.func, "view_class", match.func)
+        config = apps.get_containing_app_config(view.__module__)
+        label = config.label if config else None
+    config = apps.app_configs.get(label)
+    return getattr(config, "navigation_section", label)
 
 
 @register.simple_tag(takes_context=True)
 def nav_active(context, section):
-    """Return ``' active'`` when the resolved route belongs to *section*.
-
-    Usage: ``<a class="nav-link{% nav_active 'maps' %}" ...>``. The leading
-    space keeps the emitted class list tidy for both outcomes.
-    """
-    request = context.get("request")
-    match = getattr(request, "resolver_match", None) if request else None
+    """Match standalone pages first, then the app owning the resolved route."""
+    match = getattr(context.get("request"), "resolver_match", None)
     if match is None:
         return ""
-    url_names = NAV_SECTION_URL_NAMES.get(section)
-    if url_names is not None:
-        return " active" if match.url_name in url_names else ""
-    if _resolved_app_label(match) in NAV_SECTION_APP_LABELS.get(section, set()):
-        return " active"
-    return ""
+    if isinstance(section, SiteLink):
+        if match.view_name == section.url_name:
+            return " active"
+        if any(match.view_name == link.url_name for link in context.get("sites", ())):
+            return ""
+        active = _resolved_app_label(match) in section.app_labels
+    else:
+        active = match.view_name == section or _resolved_app_label(match) == section
+    return " active" if active else ""
 
 
 @register.filter

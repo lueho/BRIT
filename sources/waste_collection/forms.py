@@ -23,6 +23,7 @@ from django_tomselect.forms import (
     TomSelectModelMultipleChoiceField,
 )
 
+from bibliography.forms import SourcesFieldMixin
 from distributions.models import TemporalDistribution, Timestep
 from materials.models import Sample
 from sources.waste_collection.description_formatting import (
@@ -63,7 +64,6 @@ from utils.forms import (
     ModalModelFormMixin,
     SimpleForm,
     SimpleModelForm,
-    SourcesFieldMixin,
     UserCreatedObjectFormMixin,
 )
 from utils.object_management.models import get_default_owner

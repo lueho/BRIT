@@ -43,7 +43,8 @@ from sources.waste_collection.views import (
     CollectionPublishedListView,
     CollectionReviewFilterView,
 )
-from utils.forms import SourcesFieldMixin, UserCreatedObjectFormMixin
+from utils.forms import UserCreatedObjectFormMixin
+from utils.modal import PopRequestMixin
 from utils.object_management.models import (
     ObjectEditorGrant,
     ReviewAction,
@@ -1032,7 +1033,7 @@ class RequestAwarePropertyForm(UserCreatedObjectFormMixin, forms.ModelForm):
         fields = ["name"]
 
 
-class SourcesAwarePropertyForm(SourcesFieldMixin, forms.ModelForm):
+class RequestConsumingPropertyForm(PopRequestMixin, forms.ModelForm):
     class Meta:
         model = Property
         fields = ["name"]
@@ -1789,7 +1790,7 @@ class FormRequestKwargsContractTests(TestCase):
     """Contract for request injection in the shared object CRUD views.
 
     Regular and inline create/update views pass ``request`` only to forms that
-    consume it (``UserCreatedObjectFormMixin`` or ``SourcesFieldMixin``). Modal
+    consume it (``UserCreatedObjectFormMixin`` or ``PopRequestMixin``). Modal
     views always pass it: modal create via its explicit override and modal
     update via ``PassRequestMixin`` from ``BSModalUpdateView``.
     """
@@ -1804,7 +1805,7 @@ class FormRequestKwargsContractTests(TestCase):
         UserCreatedObjectModalCreateView,
         UserCreatedObjectModalUpdateView,
     ]
-    request_aware_forms = [RequestAwarePropertyForm, SourcesAwarePropertyForm]
+    request_aware_forms = [RequestAwarePropertyForm, RequestConsumingPropertyForm]
 
     @classmethod
     def setUpTestData(cls):

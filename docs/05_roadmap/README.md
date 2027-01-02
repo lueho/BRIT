@@ -16,8 +16,9 @@ core, and the core itself is small, safe, and fast.
 ## 1. Target architecture: the layering contract
 
 All apps are assigned to a layer. Imports may only point downward. Upward integration
-happens exclusively through registries/hooks that are *defined* in a lower layer and
-*filled* by higher layers at app-startup time (`AppConfig.ready()`).
+happens through lower-layer contracts. Installed apps declare model policies, role
+grants, navigation, URL mounts and inventory providers on their `AppConfig`.
+They register review, sitemap and map hooks during `AppConfig.ready()`.
 
 | Layer | Apps | Role |
 |---|---|---|
@@ -25,14 +26,17 @@ happens exclusively through registries/hooks that are *defined* in a lower layer
 | L1 Reference | `bibliography`, `distributions`, `maps` | Shared reference data and geo core. May use L0 only. |
 | L2 Domain data | `materials`, `processes` | Catalogue/measurement domains. May use L0–L1. |
 | L3 Orchestration | `inventories` + `layer_manager` | Scenario tooling over datasets. May use L0–L2. |
-| L4 Source domains | `sources/*` (roadside_trees, greenhouses, urban_green_spaces, waste_collection) | Pluggable inventory domains. May use L0–L3. |
+| L4 Source domains | `sources/*` (roadside_trees, greenhouses, urban_green_spaces, waste_collection, sotasen) | Pluggable inventory domains. May use L0–L3. |
 | L5 Products | `waste_atlas`, `case_studies/*`, `interfaces/*` | End-user products composed from lower layers. |
 
 **Composition-root exception:** `brit/urls.py` and `brit/settings` may reference any
 layer (they assemble the deployment). Nothing else in L0 may.
 
-**Enforcement:** the layering contract gets a CI check (import-linter or an equivalent
-custom test) once the violations below are resolved, so regressions are impossible.
+**Enforcement** runs in `brit/tests/test_layering.py`. It checks regular imports,
+literal dynamic imports, URL includes, Django model references and dependencies
+between source apps. The installation
+tests in `brit/tests/test_core.py` start Django with disabled packages unavailable.
+See [Choosing the installed modules](../../README.md#choosing-the-installed-modules).
 
 ---
 
@@ -46,10 +50,10 @@ Non-test code only; test-code coupling is tracked separately in WS6.
 | V2 | Resolved: `utils.properties` and shared form helpers no longer import `bibliography` | PR #183 moved bibliography-backed `sources` fields to concrete domain models and made shared source-form helpers infer the source model from the form field | Keep attribution ownership in domain models (WS1-B) |
 | V3 | Resolved: `utils.file_export` no longer discovers `sources` plugins | PR #190 moved export registration into source app `AppConfig.ready()` methods | Keep source export specs source-owned (WS1-C) |
 | V4 | Resolved: `maps` no longer imports `sources.registry` | PR #194 moved map mounts, cache warmers, and runtime compatibility behind `maps.contracts` / `maps.registry` with source-owned registration | Keep map integration through maps-owned contracts (WS1-D start) |
-| V5 | `maps` hardcodes domain dataset names | `maps/models.py:33-39` (`GIS_SOURCE_MODELS` incl. `WasteCollection`), legacy `GeoDataset.model_name` | Finish runtime-configuration migration, delete legacy name dispatch (WS1-D, overlaps #85) |
+| V5 | Legacy `GeoDataset.model_name` remains | Maps derives choices and API basenames from installed source registrations | Finish runtime-configuration migration (WS1-D, overlaps #85) |
 | V6 | `layer_manager` imports `inventories`, `materials`, `distributions` | `layer_manager/models.py:6-8` | Merge `layer_manager` into `inventories` (it is its private result store) or genericize via contenttypes (WS8) |
-| V7 | `inventories` discovers algorithms via `pkgutil` over `sources` + DB dotted paths | `inventories/models.py:31-36,88-106,158-163` | Replace with the source-domain plugin registry; drop `flexibi_hamburg` aliases (WS8) |
-| V8 | Sideways: `roadside_trees` imports `urban_green_spaces` | `sources/roadside_trees/models.py:4`, `inventory/algorithms.py:6` | Remove dead import; move shared Hamburg data access behind explicit interface |
+| V7 | Resolved | `inventories.providers` resolves algorithms through installed apps | Providers supply compatibility names for saved tasks |
+| V8 | Resolved | Urban Green Spaces owns Hamburg park production | Roadside Trees and Urban Green Spaces can run independently |
 | V9 | Resolved: `brit` no longer imports `sources.registry` for the sitemap | was `brit/sitemap_items.py` | Source plugins forward `sitemap_items` into `brit.sitemap_registry`; core apps register their own contributions from `AppConfig.ready()` |
 
 ---
@@ -71,32 +75,27 @@ The single most important arc. Sub-items in implementation order:
 2. **B. Properties/bibliography (V2).** `PropertyValue.sources` (M2M to
    `bibliography.Source`) makes `utils.properties` depend on L1. Decision:
    bibliography-backed attribution belongs to the concrete domain models that need it.
-   `utils.properties` keeps numeric measurement contracts only, while shared source-form
-   helpers derive the source model from the form field instead of importing
-   `bibliography`.
+   `utils.properties` keeps numeric measurement contracts. Bibliography owns
+   `SourcesFieldMixin` and the source picker widget.
    **Status:** completed in PR #183.
 3. **C. Export registry inversion (V3).** Delete `utils/file_export/registry_init.py`;
    each source app calls `register_export(...)` in its own `ready()`. The
    `sources.contracts.SourceDomainExport` dataclass moves to
    `utils.file_export.contracts` (it is a core contract, not a domain one).
    **Status:** completed in PR #190.
-4. **D. Maps/sources inversion (V4, V5).** Move the mount/warmer/runtime-compat
-   contracts from `sources/registry.py` into `maps.contracts` (or a new tiny
-   `core_registry`), keep discovery in `sources` but have `maps` consume only its own
-   contract types via registration. Then delete `GIS_SOURCE_MODELS`,
-   `LEGACY_FEATURES_API_BASENAMES`, and the deprecated `GeoDataset.model_name`
-   string-dispatch (migration + data backfill to `GeoDatasetRuntimeConfiguration`).
+4. **D. Maps/sources inversion (V4, V5).** Sources discovers plugins and registers
+   their map mounts, cache warmers and runtime configurations with Maps. Maps
+   derives choices and API basenames from these registrations.
+   Backfill `GeoDatasetRuntimeConfiguration` before retiring `GeoDataset.model_name`.
    Existing issue #86 ("Sources plugin decoupling: finish remaining phases") is the
    umbrella; #85 (geodataset harmonization) is the data side.
-   **Status:** V4 contract move completed in PR #194; V5 legacy runtime cleanup remains.
 5. **E. Registry robustness.** `sources/registry.py:235` runs discovery at import time.
    Move initialization to `AppConfig.ready()` with an explicit, validated lifecycle so
    a broken plugin yields a clear startup error, not an import-order heisenbug.
    **Status:** completed in PR #196.
 6. **F. Enforcement.** Add import-linter (or a dedicated test) encoding the table in
    §1, run in CI. From then on the layering is a build invariant, not a convention.
-   **Status:** completed in PR #199 with a scoped dedicated test for resolved
-   boundaries and documented short-term exceptions, running in CI.
+   **Status** The CI test covers production modules across all six layers.
 
 ### WS2 — Harden the user-created object lifecycle (utils.object_management)
 

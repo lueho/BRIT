@@ -1,6 +1,12 @@
 from django.core.exceptions import NON_FIELD_ERRORS, PermissionDenied, ValidationError
 from django.db import transaction
-from django.forms import BaseInlineFormSet, CharField, DateInput, Textarea
+from django.forms import (
+    BaseInlineFormSet,
+    CharField,
+    DateInput,
+    SelectMultiple,
+    Textarea,
+)
 from django.utils import timezone
 from django_tomselect.forms import TomSelectConfig, TomSelectModelChoiceField
 
@@ -11,7 +17,8 @@ from utils.forms import (
     SimpleModelForm,
     UserCreatedObjectFormMixin,
 )
-from utils.object_management.policy import visible_queryset
+from utils.modal import PopRequestMixin
+from utils.object_management.policy import decide, visible_queryset
 
 from .bibtex import (
     BibtexArticleParseError,
@@ -19,6 +26,48 @@ from .bibtex import (
 )
 from .models import Author, Licence, Source, SourceAuthor, author_name_has_letter
 from .services import AUTHOR_ADD_DENIED_MESSAGE, create_source_with_authors
+from .widgets import SourceListWidget
+
+
+class SourcesFieldMixin(PopRequestMixin):
+    """Limit bibliography choices to the assigned and submitted references.
+
+    The autocomplete handles searching. UserCreatedObjectFormMixin checks
+    permissions on the selected records during validation.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        field = self.fields.get("sources")
+        if field is None:
+            return
+
+        source_model = field.queryset.model
+        field.required = False
+        # Keep customized widgets supplied by the consuming form.
+        if type(field.widget) is SelectMultiple:
+            field.widget = SourceListWidget()
+        if isinstance(field.widget, SourceListWidget):
+            user = getattr(self.request, "user", None)
+            field.widget.can_create_source = decide(
+                user, "create", source_model
+            ).allowed
+            field.widget.can_create_author = decide(user, "create", Author).allowed
+
+        source_ids = set()
+        if self.instance.pk:
+            source_ids.update(self.instance.sources.values_list("pk", flat=True))
+        if self.is_bound:
+            submitted = field.widget.value_from_datadict(
+                self.data, self.files, self.add_prefix("sources")
+            )
+            for value in submitted or ():
+                try:
+                    source_ids.add(int(value))
+                except (ValueError, TypeError):
+                    # Field validation reports malformed IDs.
+                    continue
+        field.queryset = source_model.objects.filter(pk__in=source_ids)
 
 
 class AuthorModelForm(SimpleModelForm):

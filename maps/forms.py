@@ -32,11 +32,11 @@ from django_tomselect.forms import (
 )
 from leaflet.forms.widgets import LeafletWidget
 
+from bibliography.forms import SourcesFieldMixin
 from utils.forms import (
     ModalModelFormMixin,
     SimpleForm,
     SimpleModelForm,
-    SourcesFieldMixin,
     UserCreatedObjectFormMixin,
 )
 from utils.object_management.permissions import filter_queryset_for_user
@@ -103,6 +103,9 @@ class GeoDataSetModelForm(
         runtime_configuration = None
         if self.instance and self.instance.pk:
             runtime_configuration = self.instance.get_runtime_configuration()
+            if self.instance.has_unregistered_model_name:
+                # A select without the stored option would submit a blank value.
+                self.fields.pop("model_name", None)
 
         self.initial.setdefault(
             "backend_type",

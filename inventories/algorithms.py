@@ -22,73 +22,63 @@ from utils.properties.units import get_unit_registry
 from .exceptions import EmptyQueryset
 
 
+def yield_in_megagrams(value, unit):
+    """Convert a point yield to Mg. Legacy inputs default to kilograms."""
+    registry = get_unit_registry()
+    if registry is not None:
+        try:
+            return registry.Quantity(value, unit).to("megagram").magnitude
+        except (ValueError, TypeError, AttributeError, LookupError, SyntaxError):
+            pass
+    return value / 1000
+
+
+def point_yield_result(catchment_id, source_model, point_yield, *, unit):
+    """Collect features in the catchment and sum their yields in the input unit."""
+    catchment = Catchment.objects.get(pk=catchment_id)
+    features = [
+        {
+            "geom": feature.geom,
+            "point_yield_average": point_yield["value"],
+            "point_yield_standard_deviation": point_yield["standard_deviation"],
+        }
+        for feature in source_model.objects.filter(geom__intersects=catchment.geom)
+    ]
+    return {
+        "aggregated_values": [
+            {"name": "Count", "value": len(features), "unit": ""},
+            {
+                "name": "Total production",
+                "value": point_yield["value"] * len(features),
+                "unit": unit,
+            },
+        ],
+        "aggregated_distributions": [],
+        "features": features,
+    }
+
+
 class InventoryAlgorithmsBase:
     @staticmethod
     def avg_point_yield(**kwargs):
-        """
-        Assignes a global average and standard deviation to all points that are found within the scenario catchment.
-        Required keyword arguments:
-        catchment_id
-        source_model
-        point_yield = {'value': <value>, 'standard_deviation': <std>}
-        Optional keyword arguments:
-        yield_unit = '<unit>' — input unit for point_yield value (default: 'kg').
-                      The result is converted to Mg/a (megagrams per year).
-        """
-        catchment = Catchment.objects.get(id=kwargs.get("catchment_id"))
-        model = kwargs.get("source_model")
-        clipped = model.objects.filter(geom__intersects=catchment.geom)
-        count = clipped.count()
-        point_yield = kwargs.get("point_yield")
-        total_production = point_yield["value"] * count
-
-        yield_unit = kwargs.get("yield_unit", "kg")
-        registry = get_unit_registry()
-        if registry is not None:
-            try:
-                quantity = registry.Quantity(total_production, yield_unit)
-                total_production_mg = quantity.to("megagram").magnitude
-            except Exception:
-                total_production_mg = total_production / 1000
-        else:
-            total_production_mg = total_production / 1000
-
-        # If result is a gis layer, it must have a list of features under key ['features']. Each feature must have
-        # an entry for the key 'geom'
-        result = {
-            "aggregated_values": [],
-            "aggregated_distributions": [],
-            "features": [],
-        }
-
-        result["aggregated_values"].append(
-            {"name": "Count", "value": count, "unit": ""}
+        """Apply a common yield to each point and report annual production in Mg."""
+        result = point_yield_result(
+            kwargs["catchment_id"],
+            kwargs["source_model"],
+            kwargs["point_yield"],
+            unit=kwargs.get("yield_unit", "kg"),
         )
-
-        result["aggregated_values"].append(
-            {
-                "name": "Total production",
-                "value": total_production_mg,
-                "unit": "Mg/a",
-            }
+        _, production = result["aggregated_values"]
+        production.update(
+            value=yield_in_megagrams(production["value"], production["unit"]),
+            unit="Mg/a",
         )
-
-        for feature in clipped:
-            result["features"].append(
-                {
-                    "geom": feature.geom,
-                    "point_yield_average": point_yield["value"],
-                    "point_yield_standard_deviation": point_yield["standard_deviation"],
-                }
-            )
-        result["aggregated_distributions"] = []
-
         return result
 
     @staticmethod
     def avg_area_yield(**kwargs):
         """
-        Assignes a global average and standard deviation to park areas that where found in the scenario catchment.
+        Apply a common yield to polygons clipped to the scenario catchment.
         Required keyword arguments:
         - catchment_id
         - source_model
@@ -129,49 +119,6 @@ class InventoryAlgorithmsBase:
                     "area": polygon["area"],
                     "yield_average": polygon["area"] * area_yield["value"],
                 }
-            )
-
-        return result
-
-    @staticmethod
-    def nantes_greenhouse_yield(**kwargs):
-        catchment = Catchment.objects.get(id=kwargs.get("catchment_id"))
-        model = kwargs.get("source_model")
-        clipped = model.objects.filter(geom__intersects=catchment.geom)
-        count = clipped.count()
-
-        point_yield = kwargs.get("point_yield")
-        total_production = point_yield["value"] * count
-
-        result = {
-            "aggregated_values": [],
-            "aggregated_distributions": [],
-            "features": [],
-        }
-
-        result["aggregated_values"].append(
-            {"name": "Count", "value": count, "unit": ""}
-        )
-
-        result["aggregated_values"].append(
-            {"name": "Total production", "value": total_production, "unit": "kg"}
-        )
-
-        for feature in clipped:
-            result["features"].append(
-                {
-                    "geom": feature.geom,
-                    "point_yield_average": point_yield["value"],
-                    "point_yield_standard_deviation": point_yield["standard_deviation"],
-                }
-            )
-
-        component_list = kwargs.get("materialcomponent-list")
-        distribution = kwargs.get("seasonal_distribution")
-
-        for component in component_list:
-            result["aggregated_distributions"].append(
-                {"name": component, "type": "seasonal", "distribution": distribution}
             )
 
         return result

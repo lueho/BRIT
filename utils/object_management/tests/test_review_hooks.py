@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from django.test import SimpleTestCase
 
 from utils.object_management.review_hooks import (
+    get_breadcrumb_module,
     get_review_context_enrichments,
     get_review_search_fields,
     get_review_update_context,
@@ -20,6 +21,12 @@ class ReviewHookRegistryTests(SimpleTestCase):
 
     def tearDown(self):
         restore_review_hooks_for_tests(self.registry_snapshot)
+
+    def test_installed_apps_register_breadcrumbs(self):
+        self.assertEqual(get_breadcrumb_module("maps").url_name, "maps-explorer")
+        self.assertEqual(
+            get_breadcrumb_module("greenhouses").parent_url_name, "sources-explorer"
+        )
 
     def test_context_enrichers_are_resolved_by_model_label(self):
         obj = SimpleNamespace(

@@ -5,11 +5,9 @@ from importlib import import_module
 
 from django.urls import reverse
 
+from bibliography.review_hooks import serialize_review_sources
 from utils.object_management.policy import decide
-from utils.object_management.review_context import (
-    _serialize_m2m_sources,
-    _serialize_value,
-)
+from utils.object_management.review_context import _serialize_value
 from utils.object_management.review_hooks import (
     register_breadcrumb_module,
     register_review_context_enricher,
@@ -165,7 +163,7 @@ def _serialize_parent_collection(obj: object) -> dict[str, object]:
         return {
             "id": collection.pk,
             "name": str(collection),
-            "sources": _serialize_m2m_sources(collection),
+            "sources": serialize_review_sources(collection),
             "flyers": _serialize_collection_flyers(collection),
         }
     except Exception:

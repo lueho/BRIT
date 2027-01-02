@@ -10,6 +10,8 @@ from django.db.models.signals import post_delete, post_save, pre_delete
 from django.dispatch import receiver
 from django.utils import timezone
 
+from utils.apps import app_contributions
+
 from .models import (
     Catchment,
     GeoDatasetRuntimeConfiguration,
@@ -162,9 +164,8 @@ def invalidate_region_boundary_cache(sender, instance, using=None, **kwargs):
     """Discard dependent GeoJSON only after the boundary transaction commits."""
 
     def invalidate():
-        clear_geojson_cache_pattern("region_geojson:*")
-        clear_geojson_cache_pattern("catchment_geojson:*")
-        clear_geojson_cache_pattern("waste_atlas_change_overlay:*")
+        for pattern in app_contributions("region_boundary_cache_patterns"):
+            clear_geojson_cache_pattern(pattern)
 
     transaction.on_commit(invalidate, using=using)
 

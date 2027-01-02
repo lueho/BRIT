@@ -3,6 +3,7 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.apps import apps
 from django.conf import settings
 from django.test import TestCase
 from django.utils import timezone
@@ -53,6 +54,12 @@ class CheckStaleSourceUrlsTestCase(TestCase):
         self.assertEqual(enqueued[self.stale_flyer.pk], "check_wasteflyer_url")
         self.assertEqual(enqueued[self.stale.pk], "check_source_url")
         self.assertEqual(enqueued[self.unchecked.pk], "check_source_url")
+
+    def test_retained_flyer_uses_standard_check_without_the_domain_handler(self):
+        config = apps.get_app_config("waste_collection")
+        with patch.object(config, "url_source_types", (), create=True):
+            enqueued = self._enqueued()
+        self.assertEqual(enqueued[self.stale_flyer.pk], "check_source_url")
 
     def test_enqueues_unchecked_and_stale_sources(self):
         enqueued = self._enqueued_pks()

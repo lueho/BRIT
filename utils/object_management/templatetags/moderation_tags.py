@@ -1,6 +1,5 @@
 import logging
 import re
-from importlib import import_module
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
 
 from django import template
@@ -21,7 +20,6 @@ from utils.object_management.policy import (
 register = template.Library()
 
 _BOLD_PATTERN = re.compile(r"\*\*(.+?)\*\*")
-_LEGACY_SECTION_SEPARATOR_RE = re.compile(r"(?:\s*;\s*){2,}")
 
 
 # Params that carry a return path back into the app. They are stripped before
@@ -110,25 +108,6 @@ def markdown_to_html(value):
     """
     text = "" if value is None else str(value)
     return mark_safe(_render_limited_markdown(text))
-
-
-@register.filter
-def collection_description_to_html(value):
-    text = _normalize_collection_description(value)
-    return mark_safe(_render_limited_markdown(text))
-
-
-def _normalize_collection_description(value):
-    try:
-        module = import_module("sources.waste_collection.description_formatting")
-    except (ImportError, ModuleNotFoundError):
-        text = "" if value is None else str(value)
-        text = text.replace("\r\n", "\n").replace("\r", "\n")
-        if _LEGACY_SECTION_SEPARATOR_RE.search(text) is None:
-            return text
-        parts = [part.strip() for part in _LEGACY_SECTION_SEPARATOR_RE.split(text)]
-        return "\n".join(part for part in parts if part)
-    return module.normalize_collection_description(value)
 
 
 def _render_limited_markdown(text: str) -> str:

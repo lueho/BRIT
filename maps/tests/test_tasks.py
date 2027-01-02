@@ -18,7 +18,6 @@ from maps.tasks import (
 )
 from maps.utils import (
     AUTHZ_GEOJSON_CACHE_PREFIX,
-    compute_collection_dataset_version,
     geojson_version_aggregates,
     geojson_version_token,
     get_nuts_region_cache_key,
@@ -34,44 +33,6 @@ class GeoJSONCacheDependencyBoundaryTests(SimpleTestCase):
             settings.CELERY_BEAT_SCHEDULE["warm-geojson-caches"]["kwargs"],
             {"queue_subtasks": True},
         )
-
-    @patch("maps.utils.import_module")
-    def test_compute_collection_dataset_version_uses_sources_collection_adapter(
-        self, mock_import_module
-    ):
-        mock_collection = Mock()
-        base_qs = Mock()
-        published_qs = Mock()
-        mock_collection.objects.all.return_value = base_qs
-        base_qs.filter.return_value = published_qs
-        published_qs.aggregate.return_value = {
-            "cnt": 3,
-            "max_mod": None,
-            "min_id": 4,
-            "max_id": 9,
-        }
-        mock_import_module.return_value = Mock(Collection=mock_collection)
-
-        with patch(
-            "maps.utils.scope_queryset", return_value=published_qs
-        ) as mock_scope_queryset:
-            version = compute_collection_dataset_version(scope="published")
-
-        self.assertEqual(len(version), 12)
-        mock_collection.objects.all.assert_called_once_with()
-        mock_scope_queryset.assert_called_once_with(None, base_qs, "published")
-        published_qs.aggregate.assert_called_once()
-
-    @patch(
-        "maps.utils.import_module",
-        side_effect=ModuleNotFoundError("sources.waste_collection.geojson"),
-    )
-    def test_compute_collection_dataset_version_returns_empty_signature_without_plugin(
-        self, _mock_import_module
-    ):
-        version = compute_collection_dataset_version(scope="published")
-
-        self.assertEqual(len(version), 12)
 
     @patch("maps.tasks.warm_static_region_geojson_assets")
     @patch("maps.tasks._warm_base_geojson_caches")
